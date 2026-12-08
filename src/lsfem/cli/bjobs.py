@@ -1,0 +1,129 @@
+"""bjobs: display jobs known to the LSF emulator."""
+
+import getpass
+import socket
+import sys
+from dataclasses import dataclass
+
+from ..client import call
+from ..config import Roots
+from ..errors import LsfError
+from ..models import DONE, EXIT, PEND, PSUSP, RUN, SSUSP, USUSP, job_from_dict
+from ..output import bjobs_table, version_line
+from .common import parse_job_ids, run_main
+
+#: The states bare bjobs shows: LSF's "pending, running and suspended".
+_ACTIVE = (PEND, PSUSP, RUN, USUSP, SSUSP)
+
+
+@dataclass(frozen=True)
+class BjobsOptions:
+    ids: tuple[tuple[int, int | None], ...]
+    all_users: bool
+    user: str | None
+    name: str | None
+    pending: bool
+    running: bool
+    done: bool
+    wide: bool
+
+
+def parse_bjobs(argv: list[str]) -> BjobsOptions:
+    ids: list[str] = []
+    all_users = False
+    user = None
+    name = None
+    pending = running = done = wide = False
+    position = 0
+    while position < len(argv):
+        token = argv[position]
+        if token in ("-u", "-J"):
+            if position + 1 >= len(argv):
+                raise LsfError(f"Option <{token}> requires an argument.")
+            value = argv[position + 1]
+            if token == "-u":
+                user = value
+            else:
+                name = value
+            position += 2
+            continue
+        if token == "-a":
+            all_users = True
+        elif token == "-p":
+            pending = True
+        elif token == "-r":
+            running = True
+        elif token == "-d":
+            done = True
+        elif token == "-w":
+            wide = True
+        elif token.startswith("-"):
+            raise LsfError(f"Option <{token}> is not supported.")
+        else:
+            ids.append(token)
+        position += 1
+    return BjobsOptions(
+        ids=parse_job_ids(ids),
+        all_users=all_users,
+        user=user,
+        name=name,
+        pending=pending,
+        running=running,
+        done=done,
+        wide=wide,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run_main(_bjobs)
+
+
+def _bjobs(argv: list[str]) -> int:
+    if "-V" in argv:
+        print(version_line("bjobs"))
+        return 0
+    opts = parse_bjobs(argv)
+    if opts.done:
+        statuses: list[str] | None = [DONE, EXIT]
+    elif opts.pending:
+        statuses = [PEND, PSUSP]
+    elif opts.running:
+        statuses = [RUN, USUSP, SSUSP]
+    elif opts.ids or opts.all_users:
+        statuses = None
+    else:
+        statuses = list(_ACTIVE)
+    if opts.user == "all" or opts.all_users:
+        user = None
+    elif opts.user is not None:
+        user = opts.user
+    else:
+        user = getpass.getuser()
+    roots = Roots.discover()
+    result = call(
+        roots,
+        "query_jobs",
+        ids=[list(pair) for pair in opts.ids] or None,
+        user=user,
+        name=opts.name,
+        statuses=statuses,
+    )
+    jobs = [job_from_dict(job) for job in result["jobs"]]
+    if jobs:
+        print(bjobs_table(jobs, host=socket.gethostname(), wide=opts.wide))
+    return _report(jobs, opts)
+
+
+def _report(jobs: list, opts: BjobsOptions) -> int:
+    if not jobs and not opts.ids:
+        print("No job found")
+        return 1
+    found = {job.id for job in jobs}
+    missing = [job_id for job_id, _ in opts.ids if job_id not in found]
+    for job_id in dict.fromkeys(missing):
+        print(f"Job <{job_id}> is not found", file=sys.stderr)
+    return 0 if jobs else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

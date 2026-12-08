@@ -149,6 +149,7 @@ class Daemon:
             "shutdown": self._shutdown,
             "submit": self._submit,
             "wait_jobs": self._wait_jobs,
+            "query_jobs": self._query_jobs,
         }
 
     def handle(self, req: dict) -> dict:
@@ -262,6 +263,22 @@ class Daemon:
             if self.stopping:
                 raise LsfError("mbatchd is shutting down.")
             time.sleep(0.1)
+
+    def _query_jobs(self, args: dict) -> dict:
+        """Jobs matching the client's filters, for bjobs and friends."""
+        ids = (
+            [(int(job_id), index) for job_id, index in args["ids"]]
+            if args.get("ids")
+            else None
+        )
+        statuses = tuple(args["statuses"]) if args.get("statuses") else None
+        jobs = self.store.list_jobs(
+            ids=ids,
+            user=args.get("user"),
+            name=args.get("name"),
+            statuses=statuses,
+        )
+        return {"jobs": [job_dict(job) for job in jobs]}
 
     def serve_forever(self) -> None:
         """Serve requests until a client asks for shutdown."""

@@ -65,6 +65,11 @@ class Job:
         return f"{self.id}[{self.index}]"
 
 
+def job_from_dict(data: dict) -> Job:
+    """Rebuild a Job from its JSON form (see ``daemon.job_dict``)."""
+    return Job(**{name: data[name] for name in Job.__dataclass_fields__})
+
+
 def parse_job_name(text: str) -> JobName:
     """Parse LSF ``-J`` syntax such as ``name[1-10:2,20]%5``."""
     if "[" not in text:

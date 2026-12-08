@@ -13,6 +13,7 @@ dependencies = []
 [project.scripts]
 lsfem = "lsfem.admin:main"
 bsub = "lsfem.cli.bsub:main"
+bjobs = "lsfem.cli.bjobs:main"
 
 [dependency-groups]
 dev = [
