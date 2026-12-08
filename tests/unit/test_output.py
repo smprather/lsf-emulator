@@ -5,8 +5,14 @@ import time
 
 import pytest
 
-from lsfem.models import DONE, PEND, RUN, Job
-from lsfem.output import bjobs_table, format_time, truncate_name, version_line
+from lsfem.models import DONE, EXIT, PEND, RUN, Job
+from lsfem.output import (
+    bjobs_long,
+    bjobs_table,
+    format_time,
+    truncate_name,
+    version_line,
+)
 
 #: 2024-12-08 02:40:00 UTC, as epoch seconds.
 FIXED_TIME = calendar.timegm((2024, 12, 8, 2, 40, 0))
@@ -86,3 +92,40 @@ def test_wide_mode_keeps_long_names():
 
 def test_version_line_names_the_emulator():
     assert version_line("bjobs") == "bjobs 0.1.0 (LSF emulator)"
+
+
+def test_long_format_for_a_finished_job():
+    job = make_job(
+        status=DONE,
+        command="sleep 1",
+        cwd="/tmp/x",
+        submit_time=FIXED_TIME,
+        start_time=FIXED_TIME + 1,
+        end_time=FIXED_TIME + 2,
+        exit_code=0,
+        exec_host="h",
+        cpu_s=0.5,
+    )
+    assert bjobs_long([job], host="h", home="/home/me") == (
+        "Job <1>, User <me>, Project <default>, Status <DONE>, Queue <normal>, Command <sleep 1>\n"
+        "                     Sun Dec  8 02:40:00: Submitted from host <h>, CWD </tmp/x>;\n"
+        "                     Sun Dec  8 02:40:01: Started on <h>, Execution Home </home/me>, Execution CWD </tmp/x>;\n"
+        "                     Sun Dec  8 02:40:02: Done successfully. The CPU time used is 0.5 seconds."
+    )
+
+
+def test_long_format_for_a_pending_job_shows_the_reason():
+    job = make_job(status=PEND, reason="Not enough job slots", exec_host=None)
+    block = bjobs_long([job], host="h", home="/home/me")
+    assert "Status <PEND>" in block
+    assert "PENDING REASON\nThe job was not dispatched for reason: Not enough job slots." in block
+    assert "Started on" not in block
+
+
+def test_long_format_for_a_killed_job():
+    job = make_job(
+        status=EXIT, term_signal=15, reason="TERM_ADMIN", exit_code=None,
+        end_time=FIXED_TIME + 3, exec_host="h",
+    )
+    block = bjobs_long([job], host="h", home="/home/me")
+    assert "Killed by TERM_ADMIN." in block

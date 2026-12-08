@@ -227,3 +227,23 @@ def test_database_is_readable_from_a_second_connection(tmp_path):
     finally:
         reader.close()
         writer.close()
+
+
+def test_old_database_gets_new_columns(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    store = Store(path)
+    store.close()
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE jobs DROP COLUMN cpu_s")
+    conn.execute("ALTER TABLE jobs DROP COLUMN maxrss_kb")
+    conn.commit()
+    conn.close()
+
+    store = Store(path)  # reopening migrates it
+    try:
+        columns = {row[1] for row in store._conn.execute("PRAGMA table_info(jobs)")}
+        assert {"cpu_s", "maxrss_kb"} <= columns
+    finally:
+        store.close()

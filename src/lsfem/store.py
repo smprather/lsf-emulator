@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     exec_host TEXT,
     priority INTEGER NOT NULL,
     reason TEXT NOT NULL,
+    cpu_s REAL,
+    maxrss_kb INTEGER,
     PRIMARY KEY (id, idx)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -104,6 +106,8 @@ _JOB_FIELDS = (
     "exec_host",
     "priority",
     "reason",
+    "cpu_s",
+    "maxrss_kb",
 )
 _SELECT_JOB = f"SELECT {', '.join(_JOB_FIELDS)} FROM jobs"
 _INSERT_JOB = (
@@ -159,6 +163,8 @@ def _job_values(job: Job) -> tuple:
         job.exec_host,
         job.priority,
         job.reason,
+        job.cpu_s,
+        job.maxrss_kb,
     )
 
 
@@ -186,6 +192,14 @@ class Store:
             self._conn.execute("PRAGMA journal_mode = WAL")
             self._conn.execute("PRAGMA busy_timeout = 5000")
             self._conn.executescript(_SCHEMA)
+            # Databases from older versions lack columns added later.
+            columns = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(jobs)")
+            }
+            for column, decl in (("cpu_s", "REAL"), ("maxrss_kb", "INTEGER")):
+                if column not in columns:
+                    self._conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
             self._conn.execute(
                 "INSERT OR IGNORE INTO meta (key, value) VALUES ('next_job_id', '1')"
             )
@@ -342,6 +356,16 @@ class Store:
                 ),
             )
             self._insert_event(job_id, index, now, status, reason)
+
+    def set_usage(
+        self, job_id: int, index: int, *, cpu_s: float, maxrss_kb: int
+    ) -> None:
+        """Record the resources a finished job consumed."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE jobs SET cpu_s = ?, maxrss_kb = ? WHERE id = ? AND idx = ?",
+                (cpu_s, maxrss_kb, job_id, index),
+            )
 
     def set_reason(self, job_id: int, index: int, reason: str) -> None:
         with self._lock, self._conn:

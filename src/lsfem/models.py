@@ -57,6 +57,8 @@ class Job:
     exec_host: str | None
     priority: int
     reason: str
+    cpu_s: float | None = None
+    maxrss_kb: int | None = None
 
     def display_id(self) -> str:
         """The ID LSF shows: ``12`` for a job, ``12[4]`` for an array element."""

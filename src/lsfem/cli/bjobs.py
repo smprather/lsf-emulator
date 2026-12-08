@@ -4,12 +4,13 @@ import getpass
 import socket
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..client import call
 from ..config import Roots
 from ..errors import LsfError
 from ..models import DONE, EXIT, PEND, PSUSP, RUN, SSUSP, USUSP, job_from_dict
-from ..output import bjobs_table, version_line
+from ..output import bjobs_long, bjobs_table, version_line
 from .common import parse_job_ids, run_main
 
 #: The states bare bjobs shows: LSF's "pending, running and suspended".
@@ -26,6 +27,7 @@ class BjobsOptions:
     running: bool
     done: bool
     wide: bool
+    long: bool
 
 
 def parse_bjobs(argv: list[str]) -> BjobsOptions:
@@ -33,7 +35,7 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
     all_users = False
     user = None
     name = None
-    pending = running = done = wide = False
+    pending = running = done = wide = long = False
     position = 0
     while position < len(argv):
         token = argv[position]
@@ -57,6 +59,8 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
             done = True
         elif token == "-w":
             wide = True
+        elif token == "-l":
+            long = True
         elif token.startswith("-"):
             raise LsfError(f"Option <{token}> is not supported.")
         else:
@@ -71,6 +75,7 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
         running=running,
         done=done,
         wide=wide,
+        long=long,
     )
 
 
@@ -110,7 +115,10 @@ def _bjobs(argv: list[str]) -> int:
     )
     jobs = [job_from_dict(job) for job in result["jobs"]]
     if jobs:
-        print(bjobs_table(jobs, host=socket.gethostname(), wide=opts.wide))
+        if opts.long:
+            print(bjobs_long(jobs, host=socket.gethostname(), home=str(Path.home())))
+        else:
+            print(bjobs_table(jobs, host=socket.gethostname(), wide=opts.wide))
     return _report(jobs, opts)
 
 

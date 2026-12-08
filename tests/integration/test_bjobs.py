@@ -107,3 +107,26 @@ def test_missing_id_is_reported(instance):
     result = cli("lsfem.cli.bjobs", "999")
     assert result.returncode == 1
     assert result.stderr == "Job <999> is not found\n"
+
+
+def test_long_format_shows_details_and_usage(instance):
+    root, cli = instance
+    assert cli("lsfem.cli.bsub", "sleep", "0.1").returncode == 0
+    assert wait_finished(root, 1) is not None
+    result = cli("lsfem.cli.bjobs", "-l", "1")
+    assert result.returncode == 0, result.stderr
+    assert "Job <1>, User " in result.stdout
+    assert "Status <DONE>" in result.stdout
+    assert "Submitted from host" in result.stdout
+    assert "Started on" in result.stdout
+    assert "Done successfully. The CPU time used is" in result.stdout
+
+
+def test_long_format_of_a_pending_job_shows_why(instance):
+    _, cli = instance
+    assert cli("lsfem.cli.bsub", "-n", "4", "sleep", "5").returncode == 0
+    assert cli("lsfem.cli.bsub", "-n", "4", "sleep", "5").returncode == 0
+    result = cli("lsfem.cli.bjobs", "-l", "-p")
+    assert result.returncode == 0, result.stderr
+    assert "PENDING REASON" in result.stdout
+    assert "The job was not dispatched for reason: Not enough job slots." in result.stdout

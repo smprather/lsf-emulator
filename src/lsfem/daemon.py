@@ -541,6 +541,9 @@ class Daemon:
             job.id, job.index, status, now=now, reason=reason,
             exit_code=result.exit_code, term_signal=result.term_signal,
         )
+        self.store.set_usage(
+            job.id, job.index, cpu_s=result.cpu_s, maxrss_kb=result.maxrss_kb
+        )
         self.store.add_event(
             job.id, job.index, now, "rusage",
             f"cpu={result.cpu_s:.2f}s maxrss={result.maxrss_kb}KB",
