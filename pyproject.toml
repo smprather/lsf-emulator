@@ -15,6 +15,7 @@ lsfem = "lsfem.admin:main"
 bsub = "lsfem.cli.bsub:main"
 bjobs = "lsfem.cli.bjobs:main"
 bhist = "lsfem.cli.bhist:main"
+bkill = "lsfem.cli.bkill:main"
 
 [dependency-groups]
 dev = [

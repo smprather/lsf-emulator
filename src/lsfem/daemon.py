@@ -23,7 +23,7 @@ from pathlib import Path
 from . import executor
 from .config import Roots, Settings, load_settings, write_default_config
 from .errors import LsfError
-from .models import DONE, EXIT, FINISHED, PEND, RUN, SSUSP, USUSP, Job
+from .models import DONE, EXIT, FINISHED, PEND, PSUSP, RUN, SSUSP, USUSP, Job
 from .patterns import substitute
 from .protocol import decode, encode, response_error, response_ok
 from .scheduler import capacity, choose, pending_reason
@@ -151,6 +151,7 @@ class Daemon:
             "wait_jobs": self._wait_jobs,
             "query_jobs": self._query_jobs,
             "history": self._history,
+            "kill": self._kill,
         }
 
     def handle(self, req: dict) -> dict:
@@ -309,6 +310,55 @@ class Daemon:
                 }
             )
         return {"rows": rows}
+
+    def _kill(self, args: dict) -> dict:
+        """Terminate or signal the jobs a bkill command selected."""
+        sig = args.get("signal", signal.SIGTERM)
+        ids = (
+            [(int(job_id), index) for job_id, index in args["ids"]]
+            if args.get("ids")
+            else None
+        )
+        if ids is not None and any(job_id == 0 for job_id, _ in ids):
+            ids = None  # ID 0 means all of the caller's jobs.
+        if args.get("pending_only"):
+            statuses: tuple[str, ...] = (PEND, PSUSP)
+        elif args.get("running_only"):
+            statuses = (RUN, USUSP, SSUSP)
+        else:
+            statuses = (PEND, PSUSP, RUN, USUSP, SSUSP)
+        jobs = self.store.list_jobs(
+            ids=ids, user=args.get("user"), name=args.get("name"), statuses=statuses
+        )
+        if args.get("queue"):
+            jobs = [job for job in jobs if job.queue == args["queue"]]
+        matched: list[str] = []
+        now = time.time()
+        for job in jobs:
+            matched.append(job.display_id())
+            if job.status in (PEND, PSUSP):
+                self.store.set_status(
+                    job.id, job.index, EXIT, now=now, reason="TERM_ADMIN"
+                )
+            elif sig == signal.SIGSTOP:
+                self.signal_job(job, sig)
+                self.store.set_status(job.id, job.index, USUSP, now=now)
+            elif sig == signal.SIGCONT:
+                self.signal_job(job, sig)
+                self.store.set_status(job.id, job.index, RUN, now=now)
+            else:
+                reason = "TERM_ADMIN" if sig in (signal.SIGTERM, signal.SIGKILL) else ""
+                self.signal_job(job, sig, reason)
+        not_found = [
+            f"{job_id}[{index}]" if index is not None else str(job_id)
+            for job_id, index in ids or ()
+            if not any(
+                job.id == job_id and (index is None or job.index == index)
+                for job in jobs
+            )
+        ]
+        self.notify()
+        return {"matched": matched, "not_found": not_found}
 
     def serve_forever(self) -> None:
         """Serve requests until a client asks for shutdown."""
