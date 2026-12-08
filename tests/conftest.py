@@ -38,7 +38,23 @@ def run_cli(root_env):
 
 
 @pytest.fixture
-def instance(root_env, run_cli):
+def start_instance(run_cli):
+    """Start mbatchd against the isolated root and stop it at teardown."""
+    started = False
+
+    def start() -> None:
+        nonlocal started
+        result = run_cli("lsfem.admin", "daemon", "start")
+        assert result.returncode == 0, result.stderr
+        started = True
+
+    yield start
+    if started:
+        run_cli("lsfem.admin", "daemon", "stop")
+
+
+@pytest.fixture
+def instance(root_env, run_cli, start_instance):
     """A running daemon with a small, fast configuration."""
     conf = root_env / "conf"
     conf.mkdir(parents=True, exist_ok=True)
@@ -47,9 +63,5 @@ def instance(root_env, run_cli):
         "LSFEM_HOST_MEMORY_MB = 4096\n"
         "LSB_SCHED_INTERVAL = 0.05\n"
     )
-    result = run_cli("lsfem.admin", "daemon", "start")
-    assert result.returncode == 0, result.stderr
-    try:
-        yield root_env, run_cli
-    finally:
-        run_cli("lsfem.admin", "daemon", "stop")
+    start_instance()
+    yield root_env, run_cli

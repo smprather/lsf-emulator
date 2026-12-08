@@ -8,19 +8,25 @@ what makes "is it running?" answerable even with a stale pid file.
 
 import contextlib
 import fcntl
+import grp
 import logging
 import os
 import signal
 import socket
 import socketserver
+import threading
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from . import executor
 from .config import Roots, Settings, load_settings, write_default_config
 from .errors import LsfError
+from .models import DONE, EXIT, PEND, RUN, SSUSP, USUSP, Job
+from .patterns import substitute
 from .protocol import decode, encode, response_error, response_ok
+from .scheduler import capacity, choose, pending_reason
 from .store import Store
 
 #: How long `start` waits for the daemon to accept connections.
@@ -120,11 +126,24 @@ def serve(roots: Roots) -> None:
 class Daemon:
     """Dispatches protocol requests to their handlers."""
 
+    #: How long a job may take to die after TERM before it is KILLed.
+    KILL_GRACE = 5.0
+
     def __init__(self, roots: Roots, settings: Settings, store: Store) -> None:
         self.roots = roots
         self.settings = settings
         self.store = store
         self.stopping = False
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self._halt = threading.Event()
+        self._scheduler: threading.Thread | None = None
+        self._monitors: list[threading.Thread] = []
+        #: (id, index) -> reason to record when its process dies, for jobs
+        #: the daemon itself signalled (bkill, runtime limit).
+        self._signalled: dict[tuple[int, int], str] = {}
+        #: (id, index) -> deadline after which a TERMed job is KILLed.
+        self._kill_deadlines: dict[tuple[int, int], float] = {}
         self._handlers = {
             "status": self._status,
             "shutdown": self._shutdown,
@@ -158,14 +177,231 @@ class Daemon:
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
         server = _Server(path, self)
+        self._scheduler = threading.Thread(
+            target=self._scheduler_loop, name="lsfem-scheduler", daemon=True
+        )
+        self._scheduler.start()
         logging.info("mbatchd listening on %s (pid %d)", path, os.getpid())
         try:
             server.serve_forever()
         finally:
+            self._halt.set()
+            self._wake.set()
+            if self._scheduler is not None:
+                self._scheduler.join(timeout=5)
+            self._terminate_jobs()
             server.server_close()
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
             logging.info("mbatchd stopped")
+
+    # -- Scheduling ---------------------------------------------------
+
+    def notify(self) -> None:
+        """Wake the scheduler so a state change is considered immediately."""
+        self._wake.set()
+
+    def _scheduler_loop(self) -> None:
+        while not self._halt.is_set():
+            self._wake.wait(self.settings.sched_interval)
+            self._wake.clear()
+            if self._halt.is_set():
+                break
+            with self._lock:
+                now = time.time()
+                try:
+                    self.dispatch_once(now)
+                    self.check_runtime_limits(now)
+                except Exception:
+                    logging.exception("scheduler tick failed")
+
+    def dispatch_once(self, now: float) -> int:
+        """Start every pending job that fits, and record why the rest wait."""
+        host = self.settings.host()
+        queues = {queue.name: queue for queue in self.settings.queues}
+        pending = self.store.pending_jobs()
+        if not pending:
+            return 0
+        array_caps = {
+            job.array_id: self.store.array_max_running(job.array_id)
+            for job in pending
+            if job.array_id is not None
+        }
+        occupying = self.store.list_jobs(statuses=(RUN, USUSP, SSUSP))
+        chosen = choose(pending, capacity(host, occupying), queues,
+                        array_max_running=array_caps)
+        dispatched = 0
+        for job in chosen:
+            try:
+                self.run_job(job, now)
+            except OSError as exc:
+                logging.exception("failed to start job %s", job.display_id())
+                self.store.set_status(
+                    job.id, job.index, EXIT, now=now, reason=str(exc), exit_code=126
+                )
+            else:
+                dispatched += 1
+        # Reasons are computed against the capacity left after dispatch, so a
+        # job that only lost out to a reservation says so.
+        occupying = self.store.list_jobs(statuses=(RUN, USUSP, SSUSP))
+        left = capacity(host, occupying)
+        for job in self.store.pending_jobs():
+            self.store.set_reason(
+                job.id, job.index,
+                pending_reason(job, left, queues, array_max_running=array_caps),
+            )
+        return dispatched
+
+    def run_job(self, job: Job, now: float) -> None:
+        """Start one job element as a local process and monitor it."""
+        job_dir = self.roots.jobs_dir / f"{job.id}.{job.index}"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        stdout_path = self._job_path(job, job.stdout_path) or job_dir / "stdout"
+        stderr_path = self._job_path(job, job.stderr_path) or job_dir / "stderr"
+        stdin_path = self._job_path(job, job.stdin_path) or Path(os.devnull)
+        script_path = job_dir / "job.sh"
+        script_path.write_text(
+            executor.build_script(job.command, job.cwd, job.mem_limit_mb)
+        )
+        resolved = replace(
+            job,
+            stdin_path=str(stdin_path),
+            stdout_path=str(stdout_path),
+            stderr_path=str(stderr_path),
+            output_spool=str(stdout_path),
+            error_spool=str(stderr_path),
+        )
+        hostname = self.settings.host().name
+        env = executor.job_environment(
+            os.environ, resolved, hostname=hostname, script_path=script_path
+        )
+        (job_dir / "env").write_text(
+            "\0".join(f"{key}={value}" for key, value in sorted(env.items()))
+        )
+        spawned = executor.spawn(
+            script_path,
+            env,
+            stdin_path=stdin_path,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+        )
+        self.store.set_status(
+            job.id, job.index, RUN, now=now, pgid=spawned.pgid, exec_host=hostname
+        )
+        monitor = threading.Thread(
+            target=self._monitor,
+            args=(resolved, spawned.pid),
+            name=f"lsfem-monitor-{job.id}.{job.index}",
+            daemon=True,
+        )
+        with self._lock:
+            self._monitors.append(monitor)
+        monitor.start()
+
+    def _job_path(self, job: Job, pattern: str | None) -> Path | None:
+        if pattern is None:
+            return None
+        group = ""
+        if "%G" in pattern:
+            with contextlib.suppress(KeyError, OSError):
+                group = grp.getgrgid(os.getgid()).gr_name
+        return Path(
+            substitute(
+                pattern,
+                job_id=job.id,
+                index=job.index,
+                project=job.project,
+                user=job.user,
+                group=group,
+            )
+        )
+
+    def _monitor(self, job: Job, pid: int) -> None:
+        result = executor.wait(pid)
+        now = time.time()
+        key = (job.id, job.index)
+        with self._lock:
+            reason = self._signalled.pop(key, "")
+            self._kill_deadlines.pop(key, None)
+        if result.exit_code == 0:
+            status, reason = DONE, ""
+        else:
+            status = EXIT
+            if not reason:
+                reason = self._signal_reason(result)
+        self.store.set_status(
+            job.id, job.index, status, now=now, reason=reason,
+            exit_code=result.exit_code, term_signal=result.term_signal,
+        )
+        self.store.add_event(
+            job.id, job.index, now, "rusage",
+            f"cpu={result.cpu_s:.2f}s maxrss={result.maxrss_kb}KB",
+        )
+        self.notify()
+
+    @staticmethod
+    def _signal_reason(result: executor.JobExit) -> str:
+        if result.exit_code is not None:
+            return f"exit code {result.exit_code}"
+        try:
+            return signal.Signals(result.term_signal).name
+        except ValueError:
+            return f"signal {result.term_signal}"
+
+    def check_runtime_limits(self, now: float) -> int:
+        """TERM jobs past their runtime limit, KILLing those that linger."""
+        terminated = 0
+        for job in self.store.list_jobs(statuses=(RUN,)):
+            key = (job.id, job.index)
+            deadline = self._kill_deadlines.get(key)
+            if deadline is not None:
+                if now >= deadline:
+                    self._signal_job(job, signal.SIGKILL)
+                    self._kill_deadlines.pop(key, None)
+                continue
+            if (
+                job.runtime_limit_s is not None
+                and job.start_time is not None
+                and now - job.start_time >= job.runtime_limit_s
+            ):
+                self._kill_deadlines[key] = now + self.KILL_GRACE
+                self._signalled[key] = "TERM_RUNLIMIT"
+                self.store.set_reason(job.id, job.index, "TERM_RUNLIMIT")
+                self._signal_job(job, signal.SIGTERM)
+                terminated += 1
+        return terminated
+
+    def signal_job(self, job: Job, sig: int, reason: str = "") -> None:
+        """Signal a job's process group, remembering why for its exit."""
+        with self._lock:
+            self._signal_job(job, sig, reason)
+
+    def _signal_job(self, job: Job, sig: int, reason: str = "") -> None:
+        if reason:
+            self._signalled[(job.id, job.index)] = reason
+        if job.pgid is None:
+            return
+        try:
+            executor.signal_group(job.pgid, sig)
+        except ProcessLookupError:
+            pass
+
+    def _terminate_jobs(self) -> None:
+        """Stop every job the daemon still runs, then reap its monitors."""
+        stopping = self.store.list_jobs(statuses=(RUN, USUSP, SSUSP))
+        for job in stopping:
+            self._signal_job(job, signal.SIGTERM, "TERM_ADMIN")
+        deadline = time.monotonic() + self.KILL_GRACE
+        while time.monotonic() < deadline:
+            if not self.store.list_jobs(statuses=(RUN, USUSP, SSUSP)):
+                break
+            time.sleep(0.05)
+        for job in self.store.list_jobs(statuses=(RUN, USUSP, SSUSP)):
+            self._signal_job(job, signal.SIGKILL, "TERM_ADMIN")
+        with self._lock:
+            monitors = list(self._monitors)
+        for monitor in monitors:
+            monitor.join(timeout=self.KILL_GRACE)
 
 
 class _Server(socketserver.ThreadingUnixStreamServer):
