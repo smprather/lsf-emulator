@@ -1,0 +1,136 @@
+"""Integration tests for bsub against a real daemon."""
+
+import time
+from pathlib import Path
+
+from lsfem.models import DONE, EXIT
+from lsfem.store import Store
+
+
+def wait_until(predicate, timeout: float = 10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.05)
+    return predicate()
+
+
+def wait_finished(root: Path, job_id: int, index: int = 0):
+    def finished():
+        store = Store(root / "work" / "state.db")
+        try:
+            job = store.get_job(job_id, index)
+        finally:
+            store.close()
+        return job if job is not None and job.status in (DONE, EXIT) else None
+
+    return wait_until(finished)
+
+
+def job_of(root: Path, job_id: int, index: int = 0):
+    store = Store(root / "work" / "state.db")
+    try:
+        return store.get_job(job_id, index)
+    finally:
+        store.close()
+
+
+def test_bsub_submits_and_reports_the_job_id(instance):
+    root, cli = instance
+    result = cli("lsfem.cli.bsub", "sleep", "0.1")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Job <1> is submitted to queue <normal>.\n"
+    job = job_of(root, 1)
+    assert job.command == "sleep 0.1"
+    assert wait_finished(root, 1) is not None
+
+
+def test_bsub_rejects_an_unknown_queue(instance):
+    _, cli = instance
+    result = cli("lsfem.cli.bsub", "-q", "nosuch", "echo", "hi")
+    assert result.returncode == 255
+    assert result.stderr == "Queue <nosuch> does not exist. Job not submitted.\n"
+
+
+def test_bsub_runs_a_script_from_stdin(instance):
+    root, cli = instance
+    result = cli("lsfem.cli.bsub", stdin="echo hello\n")
+    assert result.returncode == 0, result.stderr
+    job = wait_finished(root, 1)
+    assert job.status == DONE
+    assert "hello" in (root / "work" / "jobs" / "1.0" / "stdout").read_text()
+
+
+def test_bsub_honours_the_job_name_directive(instance):
+    root, cli = instance
+    result = cli("lsfem.cli.bsub", stdin="#!/bin/sh\n#BSUB -J named\nsleep 0.1\n")
+    assert result.returncode == 0, result.stderr
+    assert job_of(root, 1).name == "named"
+
+
+def test_bsub_array_creates_every_element(instance):
+    root, cli = instance
+    result = cli("lsfem.cli.bsub", "-J", "arr[1-3]%2", "sleep", "0.1")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Job <1> is submitted to queue <normal>.\n"
+    store = Store(root / "work" / "state.db")
+    try:
+        elements = store.list_jobs(ids=[(1, None)])
+        assert [job.display_id() for job in elements] == ["1[1]", "1[2]", "1[3]"]
+        assert store.array_max_running(1) == 2
+    finally:
+        store.close()
+
+
+def test_bsub_expands_file_patterns(instance, monkeypatch):
+    root, cli = instance
+    monkeypatch.chdir(root)
+    logs = root / "logs"
+    logs.mkdir()
+    result = cli(
+        "lsfem.cli.bsub", "-o", "logs/%J.%I.out", "-e", "logs/%J.%I.err",
+        "sleep", "0.1",
+    )
+    assert result.returncode == 0, result.stderr
+    job = wait_finished(root, 1)
+    assert job.status == DONE
+    assert (logs / "1.0.out").exists()
+    assert (logs / "1.0.err").exists()
+
+
+def test_bsub_rejects_an_unreachable_output_directory(instance, monkeypatch):
+    root, cli = instance
+    monkeypatch.chdir(root)
+    result = cli("lsfem.cli.bsub", "-o", "missing/%J.out", "sleep", "0.1")
+    assert result.returncode == 255
+    assert "No such file or directory" in result.stderr
+    assert "Job not submitted." in result.stderr
+    store = Store(root / "work" / "state.db")
+    try:
+        assert store.list_jobs() == []
+    finally:
+        store.close()
+
+
+def test_bsub_memory_limit_is_applied(instance):
+    root, cli = instance
+    result = cli("lsfem.cli.bsub", "-M", "64", "sh -c 'ulimit -v'")
+    assert result.returncode == 0, result.stderr
+    job = wait_finished(root, 1)
+    assert job.status == DONE
+    assert "65536" in (root / "work" / "jobs" / "1.0" / "stdout").read_text()
+
+
+def test_bsub_k_waits_and_returns_the_job_exit_code(instance):
+    _, cli = instance
+    result = cli("lsfem.cli.bsub", "-K", "sh -c 'exit 7'")
+    assert result.returncode == 7
+    assert "Job is finished" in result.stderr
+
+
+def test_bsub_k_returns_zero_for_a_successful_job(instance):
+    _, cli = instance
+    result = cli("lsfem.cli.bsub", "-K", "sleep", "0.1")
+    assert result.returncode == 0, result.stderr

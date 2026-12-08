@@ -17,13 +17,13 @@ import socketserver
 import threading
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import executor
 from .config import Roots, Settings, load_settings, write_default_config
 from .errors import LsfError
-from .models import DONE, EXIT, PEND, RUN, SSUSP, USUSP, Job
+from .models import DONE, EXIT, FINISHED, PEND, RUN, SSUSP, USUSP, Job
 from .patterns import substitute
 from .protocol import decode, encode, response_error, response_ok
 from .scheduler import capacity, choose, pending_reason
@@ -147,6 +147,8 @@ class Daemon:
         self._handlers = {
             "status": self._status,
             "shutdown": self._shutdown,
+            "submit": self._submit,
+            "wait_jobs": self._wait_jobs,
         }
 
     def handle(self, req: dict) -> dict:
@@ -169,6 +171,97 @@ class Daemon:
     def _shutdown(self, args: dict) -> dict:
         self.stopping = True
         return {"stopping": True}
+
+    def _submit(self, args: dict) -> dict:
+        """Record a submission (an array's every element) and wake the scheduler."""
+        queue_name = args["queue"]
+        if not any(queue.name == queue_name for queue in self.settings.queues):
+            raise LsfError(f"Queue <{queue_name}> does not exist. Job not submitted.")
+        command = args.get("command")
+        if command is None:
+            command = args.get("script")
+        if not command:
+            raise LsfError("No command or job script. Job not submitted.")
+        now = time.time()
+        indices = args.get("indices")
+        elements = list(indices) if indices else [0]
+        job_id = self.store.next_job_id()
+        project = args.get("project", "default")
+        user = args.get("user", "")
+        cwd = args.get("cwd", os.getcwd())
+        # LSF resolves relative output paths against the submission directory;
+        # the daemon's own working directory is unrelated, so make them absolute.
+        stdout_pattern = _absolute_pattern(args.get("stdout"), cwd)
+        stderr_pattern = _absolute_pattern(args.get("stderr"), cwd)
+        for index in elements:
+            for pattern in (stdout_pattern, stderr_pattern):
+                if pattern is None:
+                    continue
+                path = Path(
+                    substitute(pattern, job_id=job_id, index=index,
+                               project=project, user=user)
+                )
+                if not path.parent.is_dir():
+                    raise LsfError(
+                        f"Output file <{path}>: No such file or directory."
+                        " Job not submitted."
+                    )
+        name = args.get("name") or _default_job_name(command)
+        if indices:
+            self.store.add_array(
+                job_id, name, tuple(indices), args.get("max_running", 0), now
+            )
+        env = args.get("env") or {}
+        env_text = "\0".join(f"{key}={value}" for key, value in env.items())
+        for index in elements:
+            job_dir = self.roots.jobs_dir / f"{job_id}.{index}"
+            job_dir.mkdir(parents=True, exist_ok=True)
+            (job_dir / "env.submit").write_text(env_text)
+            self.store.add_job(
+                Job(
+                    id=job_id,
+                    index=index,
+                    array_id=job_id if indices else None,
+                    name=name,
+                    user=user,
+                    queue=queue_name,
+                    project=project,
+                    status=PEND,
+                    submit_time=now,
+                    start_time=None,
+                    end_time=None,
+                    exit_code=None,
+                    term_signal=None,
+                    slots=args.get("slots", 1),
+                    mem_request_mb=args.get("mem_request_mb", 0),
+                    mem_limit_mb=args.get("mem_limit_mb"),
+                    runtime_limit_s=args.get("runtime_limit_s"),
+                    command=command,
+                    cwd=cwd,
+                    stdin_path=args.get("stdin_path"),
+                    stdout_path=stdout_pattern,
+                    stderr_path=stderr_pattern,
+                    output_spool=str(job_dir / "stdout"),
+                    error_spool=str(job_dir / "stderr"),
+                    pgid=None,
+                    exec_host=None,
+                    priority=args.get("priority", 0),
+                    reason="Waiting for dispatch",
+                )
+            )
+        self.notify()
+        return {"id": job_id, "indices": elements}
+
+    def _wait_jobs(self, args: dict) -> dict:
+        """Block until every selected element finished (bsub -K)."""
+        ids = [(int(job_id), index) for job_id, index in args["ids"]]
+        while True:
+            jobs = self.store.list_jobs(ids=ids)
+            if jobs and all(job.status in FINISHED for job in jobs):
+                return {"jobs": [job_dict(job) for job in jobs]}
+            if self.stopping:
+                raise LsfError("mbatchd is shutting down.")
+            time.sleep(0.1)
 
     def serve_forever(self) -> None:
         """Serve requests until a client asks for shutdown."""
@@ -273,7 +366,10 @@ class Daemon:
         )
         hostname = self.settings.host().name
         env = executor.job_environment(
-            os.environ, resolved, hostname=hostname, script_path=script_path
+            self._base_environment(job_dir),
+            resolved,
+            hostname=hostname,
+            script_path=script_path,
         )
         (job_dir / "env").write_text(
             "\0".join(f"{key}={value}" for key, value in sorted(env.items()))
@@ -297,6 +393,16 @@ class Daemon:
         with self._lock:
             self._monitors.append(monitor)
         monitor.start()
+
+    def _base_environment(self, job_dir: Path) -> dict[str, str]:
+        """The submitter's environment snapshot, or the daemon's own if none."""
+        env_file = job_dir / "env.submit"
+        if not env_file.exists():
+            return dict(os.environ)
+        text = env_file.read_text()
+        return dict(
+            item.split("=", 1) for item in text.split("\0") if "=" in item
+        )
 
     def _job_path(self, job: Job, pattern: str | None) -> Path | None:
         if pattern is None:
@@ -430,6 +536,28 @@ class _RequestHandler(socketserver.StreamRequestHandler):
         self.wfile.flush()
         if daemon.stopping:
             self.server.shutdown()
+
+
+def _absolute_pattern(pattern: str | None, cwd: str) -> str | None:
+    """``pattern`` made absolute against ``cwd``, keeping its % patterns."""
+    if pattern is None:
+        return None
+    path = Path(pattern)
+    return pattern if path.is_absolute() else str(Path(cwd) / path)
+
+
+def _default_job_name(command: str) -> str:
+    """LSF's default job name: the command, or a script's first real line."""
+    for line in command.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            return stripped
+    return command.strip() or "job"
+
+
+def job_dict(job: Job) -> dict:
+    """A job as a JSON-safe dict: every field plus the LSF display ID."""
+    return {**asdict(job), "display_id": job.display_id()}
 
 
 def _spawn(roots: Roots, inherited_fd: int) -> None:
