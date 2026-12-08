@@ -20,7 +20,6 @@ def root_env(tmp_path, monkeypatch):
 @pytest.fixture
 def run_cli(root_env):
     """Run a Python module as a subprocess against the isolated root."""
-    env = os.environ.copy()
 
     def run(
         module: str, *args: str, stdin: str | None = None
@@ -31,7 +30,7 @@ def run_cli(root_env):
             capture_output=True,
             text=True,
             timeout=60,
-            env=env,
+            env=os.environ.copy(),
         )
 
     return run

@@ -1,9 +1,10 @@
 """LSF-like table formatting for the command-line clients."""
 
 import time
+from dataclasses import dataclass
 
 from . import __version__, EMULATOR_NAME
-from .models import PEND, PSUSP, Job
+from .models import Job
 
 #: The bjobs columns and their fixed widths, in LSF's default layout.
 _BJOBS_COLUMNS = (
@@ -71,8 +72,36 @@ def bjobs_table(jobs: list[Job], *, host: str, wide: bool = False) -> str:
     return "\n".join(lines)
 
 
-def is_pending(job: Job) -> bool:
-    return job.status in (PEND, PSUSP)
+@dataclass(frozen=True)
+class StateTotals:
+    """One bhist row: seconds spent in each state by one job."""
+
+    display_id: str
+    user: str
+    name: str
+    states: dict[str, int]
+    total: int
+
+
+#: bhist's state columns, in LSF's order.
+_BHIST_STATES = ("PEND", "PSUSP", "RUN", "USUSP", "SSUSP", "UNKWN")
+
+
+def bhist_table(rows: list[StateTotals]) -> str:
+    """The bhist summary table of state durations."""
+    header = (
+        f"{'JOBID':<8}{'USER':<8}{'JOB_NAME':<10}"
+        + "".join(f"{state:<8}" for state in _BHIST_STATES)
+        + "TOTAL"
+    )
+    lines = ["Summary of time in seconds spent in various states:", header]
+    for row in rows:
+        cells = "".join(f"{row.states.get(state, 0):<8}" for state in _BHIST_STATES)
+        lines.append(
+            f"{row.display_id:<8}{row.user:<8}"
+            f"{truncate_name(row.name, 10):<10}{cells}{row.total}"
+        )
+    return "\n".join(lines)
 
 
 def version_line(command: str) -> str:

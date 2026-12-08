@@ -150,6 +150,7 @@ class Daemon:
             "submit": self._submit,
             "wait_jobs": self._wait_jobs,
             "query_jobs": self._query_jobs,
+            "history": self._history,
         }
 
     def handle(self, req: dict) -> dict:
@@ -279,6 +280,35 @@ class Daemon:
             statuses=statuses,
         )
         return {"jobs": [job_dict(job) for job in jobs]}
+
+    def _history(self, args: dict) -> dict:
+        """Per-job time spent in each state, for bhist."""
+        ids = (
+            [(int(job_id), index) for job_id, index in args["ids"]]
+            if args.get("ids")
+            else None
+        )
+        since = args.get("since")
+        now = time.time()
+        rows = []
+        for job in self.store.list_jobs(ids=ids, user=args.get("user")):
+            if since is not None and (job.end_time or now) < since:
+                continue
+            durations = self.store.state_durations(job.id, job.index, now)
+            states = {
+                state: int(round(durations.get(state, 0.0)))
+                for state in ("PEND", "PSUSP", "RUN", "USUSP", "SSUSP", "UNKWN")
+            }
+            rows.append(
+                {
+                    "display_id": job.display_id(),
+                    "user": job.user,
+                    "name": job.name,
+                    "states": states,
+                    "total": sum(states.values()),
+                }
+            )
+        return {"rows": rows}
 
     def serve_forever(self) -> None:
         """Serve requests until a client asks for shutdown."""
