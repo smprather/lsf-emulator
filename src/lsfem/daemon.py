@@ -313,6 +313,11 @@ class Daemon:
 
     def _kill(self, args: dict) -> dict:
         """Terminate or signal the jobs a bkill command selected."""
+        # Serialized with dispatch: a job killed while pending must not start.
+        with self._lock:
+            return self._kill_locked(args)
+
+    def _kill_locked(self, args: dict) -> dict:
         sig = args.get("signal", signal.SIGTERM)
         ids = (
             [(int(job_id), index) for job_id, index in args["ids"]]
