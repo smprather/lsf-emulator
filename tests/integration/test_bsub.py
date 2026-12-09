@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from lsfem.models import DONE, EXIT, PEND
-from lsfem.store import Store
+from lsf_emulator.models import DONE, EXIT, PEND
+from lsf_emulator.store import Store
 
 
 def wait_until(predicate, timeout: float = 10.0):
@@ -45,7 +45,7 @@ def job_of(root: Path, job_id: int, index: int = 0):
 
 def test_bsub_submits_and_reports_the_job_id(instance):
     root, cli = instance
-    result = cli("lsfem.cli.bsub", "sleep", "0.1")
+    result = cli("lsf_emulator.cli.bsub", "sleep", "0.1")
     assert result.returncode == 0, result.stderr
     assert result.stdout == "Job <1> is submitted to queue <normal>.\n"
     job = job_of(root, 1)
@@ -55,14 +55,14 @@ def test_bsub_submits_and_reports_the_job_id(instance):
 
 def test_bsub_rejects_an_unknown_queue(instance):
     _, cli = instance
-    result = cli("lsfem.cli.bsub", "-q", "nosuch", "echo", "hi")
+    result = cli("lsf_emulator.cli.bsub", "-q", "nosuch", "echo", "hi")
     assert result.returncode == 255
     assert result.stderr == "Queue <nosuch> does not exist. Job not submitted.\n"
 
 
 def test_bsub_runs_a_script_from_stdin(instance):
     root, cli = instance
-    result = cli("lsfem.cli.bsub", stdin="echo hello\n")
+    result = cli("lsf_emulator.cli.bsub", stdin="echo hello\n")
     assert result.returncode == 0, result.stderr
     job = wait_finished(root, 1)
     assert job.status == DONE
@@ -71,14 +71,14 @@ def test_bsub_runs_a_script_from_stdin(instance):
 
 def test_bsub_honours_the_job_name_directive(instance):
     root, cli = instance
-    result = cli("lsfem.cli.bsub", stdin="#!/bin/sh\n#BSUB -J named\nsleep 0.1\n")
+    result = cli("lsf_emulator.cli.bsub", stdin="#!/bin/sh\n#BSUB -J named\nsleep 0.1\n")
     assert result.returncode == 0, result.stderr
     assert job_of(root, 1).name == "named"
 
 
 def test_bsub_array_creates_every_element(instance):
     root, cli = instance
-    result = cli("lsfem.cli.bsub", "-J", "arr[1-3]%2", "sleep", "0.1")
+    result = cli("lsf_emulator.cli.bsub", "-J", "arr[1-3]%2", "sleep", "0.1")
     assert result.returncode == 0, result.stderr
     assert result.stdout == "Job <1> is submitted to queue <normal>.\n"
     store = Store(root / "work" / "state.db")
@@ -96,7 +96,7 @@ def test_bsub_expands_file_patterns(instance, monkeypatch):
     logs = root / "logs"
     logs.mkdir()
     result = cli(
-        "lsfem.cli.bsub", "-o", "logs/%J.%I.out", "-e", "logs/%J.%I.err",
+        "lsf_emulator.cli.bsub", "-o", "logs/%J.%I.out", "-e", "logs/%J.%I.err",
         "sleep", "0.1",
     )
     assert result.returncode == 0, result.stderr
@@ -109,7 +109,7 @@ def test_bsub_expands_file_patterns(instance, monkeypatch):
 def test_bsub_rejects_an_unreachable_output_directory(instance, monkeypatch):
     root, cli = instance
     monkeypatch.chdir(root)
-    result = cli("lsfem.cli.bsub", "-o", "missing/%J.out", "sleep", "0.1")
+    result = cli("lsf_emulator.cli.bsub", "-o", "missing/%J.out", "sleep", "0.1")
     assert result.returncode == 255
     assert "No such file or directory" in result.stderr
     assert "Job not submitted." in result.stderr
@@ -122,7 +122,7 @@ def test_bsub_rejects_an_unreachable_output_directory(instance, monkeypatch):
 
 def test_bsub_memory_limit_is_applied(instance):
     root, cli = instance
-    result = cli("lsfem.cli.bsub", "-M", "64", "sh -c 'ulimit -v'")
+    result = cli("lsf_emulator.cli.bsub", "-M", "64", "sh -c 'ulimit -v'")
     assert result.returncode == 0, result.stderr
     job = wait_finished(root, 1)
     assert job.status == DONE
@@ -132,7 +132,7 @@ def test_bsub_memory_limit_is_applied(instance):
 def test_bsub_memory_suffixes_convert_to_mb(instance):
     root, cli = instance
     result = cli(
-        "lsfem.cli.bsub", "-R", "rusage[mem=512M]", "-M", "1G", "sleep", "0.1"
+        "lsf_emulator.cli.bsub", "-R", "rusage[mem=512M]", "-M", "1G", "sleep", "0.1"
     )
     assert result.returncode == 0, result.stderr
     job = job_of(root, 1)
@@ -142,14 +142,14 @@ def test_bsub_memory_suffixes_convert_to_mb(instance):
 
 def test_bsub_k_waits_and_returns_the_job_exit_code(instance):
     _, cli = instance
-    result = cli("lsfem.cli.bsub", "-K", "sh -c 'exit 7'")
+    result = cli("lsf_emulator.cli.bsub", "-K", "sh -c 'exit 7'")
     assert result.returncode == 7
     assert "Job is finished" in result.stderr
 
 
 def test_bsub_k_returns_zero_for_a_successful_job(instance):
     _, cli = instance
-    result = cli("lsfem.cli.bsub", "-K", "sleep", "0.1")
+    result = cli("lsf_emulator.cli.bsub", "-K", "sleep", "0.1")
     assert result.returncode == 0, result.stderr
 
 
@@ -158,9 +158,9 @@ def test_stdout_direct_n_buffers_output_until_the_job_finishes(instance, monkeyp
     (root / "logs").mkdir()
     conf = root / "conf" / "lsf.conf"
     conf.write_text(conf.read_text() + "LSB_STDOUT_DIRECT = N\n")
-    assert cli("lsfem.admin", "daemon", "restart").returncode == 0
+    assert cli("lsf_emulator.admin", "daemon", "restart").returncode == 0
     monkeypatch.chdir(root)
-    result = cli("lsfem.cli.bsub", "-o", "logs/x.out", "sh -c 'echo hi; sleep 2'")
+    result = cli("lsf_emulator.cli.bsub", "-o", "logs/x.out", "sh -c 'echo hi; sleep 2'")
     assert result.returncode == 0, result.stderr
 
     final = root / "logs" / "x.out"
@@ -177,9 +177,9 @@ def test_unit_for_limits_applies_to_job_memory(instance):
     root, cli = instance
     conf = root / "conf" / "lsf.conf"
     conf.write_text(conf.read_text() + "LSF_UNIT_FOR_LIMITS = GB\n")
-    assert cli("lsfem.admin", "daemon", "restart").returncode == 0
+    assert cli("lsf_emulator.admin", "daemon", "restart").returncode == 0
     result = cli(
-        "lsfem.cli.bsub", "-R", "rusage[mem=2]", "-M", "2", "sleep", "0.1"
+        "lsf_emulator.cli.bsub", "-R", "rusage[mem=2]", "-M", "2", "sleep", "0.1"
     )
     assert result.returncode == 0, result.stderr
     job = job_of(root, 1)
@@ -190,9 +190,9 @@ def test_unit_for_limits_applies_to_job_memory(instance):
 def test_bsub_k_of_a_job_killed_while_pending_exits_126(instance):
     root, cli = instance
     # Occupy every slot so the -K job has to stay pending.
-    assert cli("lsfem.cli.bsub", "-n", "4", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "-n", "4", "sleep", "30").returncode == 0
     proc = subprocess.Popen(
-        [sys.executable, "-m", "lsfem.cli.bsub", "-K", "sleep", "30"],
+        [sys.executable, "-m", "lsf_emulator.cli.bsub", "-K", "sleep", "30"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -202,7 +202,7 @@ def test_bsub_k_of_a_job_killed_while_pending_exits_126(instance):
         assert wait_until(
             lambda: (job := job_of(root, 2)) is not None and job.status == "PEND"
         )
-        assert cli("lsfem.cli.bkill", "2").returncode == 0
+        assert cli("lsf_emulator.cli.bkill", "2").returncode == 0
         _, stderr = proc.communicate(timeout=30)
     finally:
         if proc.poll() is None:
@@ -216,7 +216,7 @@ def one_slot(root_env, run_cli, start_instance):
     conf = root_env / "conf"
     conf.mkdir(parents=True, exist_ok=True)
     (conf / "lsf.conf").write_text(
-        "LSFEM_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n"
+        "LSF_EMULATOR_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n"
     )
     start_instance()
     return root_env, run_cli
@@ -225,12 +225,12 @@ def one_slot(root_env, run_cli, start_instance):
 def test_sp_orders_dispatch_of_pending_jobs(one_slot):
     root, cli = one_slot
     order = root / "order.txt"
-    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
-    assert cli("lsfem.cli.bsub", "-sp", "0", f"echo low >> {order}").returncode == 0
-    assert cli("lsfem.cli.bsub", "-sp", "10", f"echo high >> {order}").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "-sp", "0", f"echo low >> {order}").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "-sp", "10", f"echo high >> {order}").returncode == 0
     assert wait_until(lambda: job_of(root, 3).status == PEND) is not None
 
-    assert cli("lsfem.cli.bkill", "1").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "1").returncode == 0
     assert wait_until(
         lambda: order.exists() and len(order.read_text().splitlines()) == 2
     )
@@ -239,11 +239,11 @@ def test_sp_orders_dispatch_of_pending_jobs(one_slot):
 
 def test_rusage_mem_above_the_host_total_holds_the_job_pending(instance):
     root, cli = instance
-    result = cli("lsfem.cli.bsub", "-R", "rusage[mem=999999]", "sleep", "5")
+    result = cli("lsf_emulator.cli.bsub", "-R", "rusage[mem=999999]", "sleep", "5")
     assert result.returncode == 0, result.stderr
     assert wait_until(lambda: job_of(root, 1).status == PEND) is not None
 
-    shown = cli("lsfem.cli.bjobs", "-l", "1")
+    shown = cli("lsf_emulator.cli.bjobs", "-l", "1")
     assert "Not enough memory." in shown.stdout
 
 
@@ -252,7 +252,7 @@ def test_stdin_file_is_the_jobs_input(instance):
     source = root / "in.txt"
     source.write_text("from the input file\n")
     target = root / "out.txt"
-    result = cli("lsfem.cli.bsub", "-i", str(source), f"cat > {target}")
+    result = cli("lsf_emulator.cli.bsub", "-i", str(source), f"cat > {target}")
     assert result.returncode == 0, result.stderr
     assert wait_finished(root, 1) is not None
     assert target.read_text() == "from the input file\n"
@@ -262,7 +262,7 @@ def test_output_pattern_expands_the_primary_group(instance):
     root, cli = instance
     group = grp.getgrgid(os.getgid()).gr_name
     result = cli(
-        "lsfem.cli.bsub", "-o", str(root / "%G-%J.out"), "echo", "hi",
+        "lsf_emulator.cli.bsub", "-o", str(root / "%G-%J.out"), "echo", "hi",
     )
     assert result.returncode == 0, result.stderr
     assert wait_until((root / f"{group}-1.out").exists)

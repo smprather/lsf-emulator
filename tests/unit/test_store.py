@@ -4,8 +4,8 @@ import threading
 
 import pytest
 
-from lsfem.models import EXIT, PEND, RUN, Job
-from lsfem.store import Store
+from lsf_emulator.models import EXIT, PEND, RUN, Job
+from lsf_emulator.store import Store
 
 
 def make_job(**overrides):

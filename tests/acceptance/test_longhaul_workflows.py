@@ -9,7 +9,7 @@ single job with ``-P -J -n -R span[hosts=1] rusage[mem] -M -W``, polls it with
 import time
 from pathlib import Path
 
-from lsfem.store import Store
+from lsf_emulator.store import Store
 
 WORKER = """#!/bin/sh
 echo "start $LSB_JOBINDEX $(date +%s%N)" >> "$EVENTS"
@@ -57,7 +57,7 @@ def test_rsm_array_launcher(instance, monkeypatch):
     monkeypatch.setenv("EVENTS", str(events))
 
     result = cli(
-        "lsfem.cli.bsub", "-J", "sim[1-40]%3", "-q", "normal", "-n", "1",
+        "lsf_emulator.cli.bsub", "-J", "sim[1-40]%3", "-q", "normal", "-n", "1",
         "-R", "rusage[mem=16]", "-o", "logs/%J.%I.out", "-e", "logs/%J.%I.err",
         "sh", "worker.sh",
     )
@@ -65,7 +65,7 @@ def test_rsm_array_launcher(instance, monkeypatch):
     assert result.stdout == "Job <1> is submitted to queue <normal>.\n"
 
     def all_done():
-        rows = job_rows(cli("lsfem.cli.bjobs", "-a", "-J", "sim").stdout)
+        rows = job_rows(cli("lsf_emulator.cli.bjobs", "-a", "-J", "sim").stdout)
         return rows if rows and all(row[2] not in ("PEND", "RUN") for row in rows) else None
 
     assert wait_until(all_done) is not None
@@ -95,14 +95,14 @@ def test_rsm_array_launcher(instance, monkeypatch):
         assert (root / "logs" / f"1.{index}.out").exists()
         assert (root / "logs" / f"1.{index}.err").exists()
 
-    history = cli("lsfem.cli.bhist", "-a")
+    history = cli("lsf_emulator.cli.bhist", "-a")
     assert history.returncode == 0, history.stderr
     assert len(history.stdout.splitlines()[2:]) == 40
 
     # A second array is cancelled wholesale.
-    second = cli("lsfem.cli.bsub", "-J", "arr2[1-10]", "sleep", "30")
+    second = cli("lsf_emulator.cli.bsub", "-J", "arr2[1-10]", "sleep", "30")
     assert second.returncode == 0, second.stderr
-    assert cli("lsfem.cli.bkill", "2").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "2").returncode == 0
     assert wait_until(
         lambda: all(
             (job := read_job(root, 2, index)) is not None and job.status == "EXIT"
@@ -118,7 +118,7 @@ def test_lsf_executor_workflow(instance, monkeypatch):
     (root / "job.sh").write_text(JOB)
 
     result = cli(
-        "lsfem.cli.bsub", "-q", "normal", "-P", "myproj", "-J", "probe-1",
+        "lsf_emulator.cli.bsub", "-q", "normal", "-P", "myproj", "-J", "probe-1",
         "-n", "2", "-R", "span[hosts=1] rusage[mem=1024]", "-M", "1024",
         "-W", "1", "-o", "logs/probe.out", "-e", "logs/probe.err",
         "/bin/sh", "job.sh",
@@ -126,13 +126,13 @@ def test_lsf_executor_workflow(instance, monkeypatch):
     assert result.returncode == 0, result.stderr
 
     def finished():
-        rows = job_rows(cli("lsfem.cli.bjobs", "-a", "-J", "probe-1").stdout)
+        rows = job_rows(cli("lsf_emulator.cli.bjobs", "-a", "-J", "probe-1").stdout)
         return rows if rows and rows[0][2] == "DONE" else None
 
     assert wait_until(finished) is not None
     assert "1048576" in (root / "limit.txt").read_text()
     assert (root / "hello.txt").read_text().strip() == "hello"
-    assert cli("lsfem.cli.bjobs", "-J", "probe-1").stdout == "No job found\n"
+    assert cli("lsf_emulator.cli.bjobs", "-J", "probe-1").stdout == "No job found\n"
 
     job = read_job(root, 1)
     assert job.runtime_limit_s == 60
@@ -140,7 +140,7 @@ def test_lsf_executor_workflow(instance, monkeypatch):
     assert job.project == "myproj"
 
     # Cancellation by ID, the way the executor aborts on timeout.
-    assert cli("lsfem.cli.bsub", "-J", "probe-kill", "sleep", "30").returncode == 0
-    kill_id = int(cli("lsfem.cli.bjobs", "-J", "probe-kill").stdout.splitlines()[1].split()[0])
-    assert cli("lsfem.cli.bkill", str(kill_id)).returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "-J", "probe-kill", "sleep", "30").returncode == 0
+    kill_id = int(cli("lsf_emulator.cli.bjobs", "-J", "probe-kill").stdout.splitlines()[1].split()[0])
+    assert cli("lsf_emulator.cli.bkill", str(kill_id)).returncode == 0
     assert wait_until(lambda: read_job(root, kill_id).status == "EXIT")

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from lsfem.errors import LsfError
-from lsfem.executor import (
+from lsf_emulator.errors import LsfError
+from lsf_emulator.executor import (
     build_script,
     job_environment,
     parse_signal,
@@ -17,7 +17,7 @@ from lsfem.executor import (
     spawn,
     wait,
 )
-from lsfem.models import PEND, Job
+from lsf_emulator.models import PEND, Job
 
 
 def make_job(**overrides):
@@ -123,7 +123,7 @@ def test_job_environment_sets_lsf_variables():
         output_spool="/spool/out",
         error_spool="/spool/err",
     )
-    script_path = Path("/work/.lsfem/42/job.sh")
+    script_path = Path("/work/.lsf-emulator/42/job.sh")
     env = job_environment(base, job, hostname="h", script_path=script_path)
     assert env["PATH"] == "/usr/bin:/bin"
     assert env["HOME"] == "/home/me"

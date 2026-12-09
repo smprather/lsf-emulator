@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from lsfem.models import EXIT, RUN, USUSP
-from lsfem.store import Store
+from lsf_emulator.models import EXIT, RUN, USUSP
+from lsf_emulator.store import Store
 
 
 def wait_until(predicate, timeout: float = 10.0):
@@ -37,7 +37,7 @@ def one_slot(root_env, run_cli, start_instance):
     conf = root_env / "conf"
     conf.mkdir(parents=True, exist_ok=True)
     (conf / "lsf.conf").write_text(
-        "LSFEM_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n"
+        "LSF_EMULATOR_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n"
     )
     start_instance()
     return root_env, run_cli
@@ -45,11 +45,11 @@ def one_slot(root_env, run_cli, start_instance):
 
 def test_killing_a_running_job_terminates_it(instance):
     root, cli = instance
-    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
     pgid = read_job(root, 1).pgid
 
-    result = cli("lsfem.cli.bkill", "1")
+    result = cli("lsf_emulator.cli.bkill", "1")
     assert result.returncode == 0, result.stderr
     assert result.stdout == "Job <1> is being terminated\n"
 
@@ -62,20 +62,20 @@ def test_killing_a_running_job_terminates_it(instance):
 def test_killing_reaches_grandchildren(instance):
     root, cli = instance
     pid_file = root / "grandchild.pid"
-    assert cli("lsfem.cli.bsub", f"sleep 30 & echo $! > {pid_file}; wait").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", f"sleep 30 & echo $! > {pid_file}; wait").returncode == 0
     assert wait_until(pid_file.exists)
     grandchild = int(pid_file.read_text())
-    assert cli("lsfem.cli.bkill", "1").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "1").returncode == 0
     assert wait_until(lambda: pid_gone(grandchild))
 
 
 def test_killing_a_pending_job_prevents_it_from_running(one_slot):
     root, cli = one_slot
     marker = root / "ran"
-    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
-    assert cli("lsfem.cli.bsub", "touch", str(marker)).returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "touch", str(marker)).returncode == 0
     assert wait_until(lambda: read_job(root, 2).status == "PEND") is not None
-    assert cli("lsfem.cli.bkill", "2").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "2").returncode == 0
     job = read_job(root, 2)
     assert job.status == EXIT
     assert job.reason == "TERM_ADMIN"
@@ -85,42 +85,42 @@ def test_killing_a_pending_job_prevents_it_from_running(one_slot):
 
 def test_stop_and_continue(instance):
     root, cli = instance
-    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
-    assert cli("lsfem.cli.bkill", "-s", "STOP", "1").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "-s", "STOP", "1").returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == USUSP) is not None
-    assert cli("lsfem.cli.bkill", "-s", "CONT", "1").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "-s", "CONT", "1").returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
 
 
 def test_name_queue_and_zero_selectors(instance):
     root, cli = instance
-    assert cli("lsfem.cli.bsub", "-J", "named", "sleep", "30").returncode == 0
-    assert cli("lsfem.cli.bkill", "-J", "named").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "-J", "named", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "-J", "named").returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == EXIT) is not None
 
-    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
-    assert cli("lsfem.cli.bkill", "-q", "normal", "2").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "-q", "normal", "2").returncode == 0
     assert wait_until(lambda: read_job(root, 2).status == EXIT) is not None
 
-    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
-    assert cli("lsfem.cli.bkill", "0").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "0").returncode == 0
     assert wait_until(lambda: read_job(root, 3).status == EXIT) is not None
 
 
 def test_missing_id_is_reported(instance):
     _, cli = instance
-    result = cli("lsfem.cli.bkill", "999")
+    result = cli("lsf_emulator.cli.bkill", "999")
     assert result.returncode == 1
     assert result.stderr == "Job <999> is not found\n"
 
 
 def test_bare_bkill_does_not_kill_everything(instance):
     root, cli = instance
-    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
 
-    result = cli("lsfem.cli.bkill")
+    result = cli("lsf_emulator.cli.bkill")
     assert result.returncode == 255
     assert result.stderr == "No job ID specified.\n"
     assert read_job(root, 1).status == RUN
@@ -128,11 +128,11 @@ def test_bare_bkill_does_not_kill_everything(instance):
 
 def test_bkill_escalates_to_kill_when_term_is_ignored(instance):
     root, cli = instance
-    assert cli("lsfem.cli.bsub", "trap '' TERM; sleep 30").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "trap '' TERM; sleep 30").returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
 
     started = time.monotonic()
-    assert cli("lsfem.cli.bkill", "1").returncode == 0
+    assert cli("lsf_emulator.cli.bkill", "1").returncode == 0
     job = wait_until(
         lambda: (j := read_job(root, 1)) and j.status == EXIT and j,
         timeout=8,

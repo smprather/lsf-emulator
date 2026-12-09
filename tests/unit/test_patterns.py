@@ -1,4 +1,4 @@
-from lsfem.patterns import substitute
+from lsf_emulator.patterns import substitute
 
 
 def test_substitute_job_id_and_index():

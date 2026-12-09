@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "lsfem"
+name = "lsf-emulator"
 version = "0.2.0"
 description = "A local emulator of IBM Spectrum LSF command-line tools"
 readme = "README.md"
@@ -11,24 +11,24 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-lsfem = "lsfem.admin:main"
-bsub = "lsfem.cli.bsub:main"
-bjobs = "lsfem.cli.bjobs:main"
-bhist = "lsfem.cli.bhist:main"
-bkill = "lsfem.cli.bkill:main"
-bstop = "lsfem.cli.bstop:main"
-bresume = "lsfem.cli.bresume:main"
-bwait = "lsfem.cli.bwait:main"
-bpeek = "lsfem.cli.bpeek:main"
-bacct = "lsfem.cli.bacct:main"
-bmod = "lsfem.cli.bmod:main"
-bqueues = "lsfem.cli.bqueues:main"
-bhosts = "lsfem.cli.bhosts:main"
-bparams = "lsfem.cli.bparams:main"
-busers = "lsfem.cli.busers:main"
-lsid = "lsfem.cli.lsid:main"
-lsload = "lsfem.cli.lsload:main"
-lshosts = "lsfem.cli.lshosts:main"
+lsf-emulator = "lsf_emulator.admin:main"
+bsub = "lsf_emulator.cli.bsub:main"
+bjobs = "lsf_emulator.cli.bjobs:main"
+bhist = "lsf_emulator.cli.bhist:main"
+bkill = "lsf_emulator.cli.bkill:main"
+bstop = "lsf_emulator.cli.bstop:main"
+bresume = "lsf_emulator.cli.bresume:main"
+bwait = "lsf_emulator.cli.bwait:main"
+bpeek = "lsf_emulator.cli.bpeek:main"
+bacct = "lsf_emulator.cli.bacct:main"
+bmod = "lsf_emulator.cli.bmod:main"
+bqueues = "lsf_emulator.cli.bqueues:main"
+bhosts = "lsf_emulator.cli.bhosts:main"
+bparams = "lsf_emulator.cli.bparams:main"
+busers = "lsf_emulator.cli.busers:main"
+lsid = "lsf_emulator.cli.lsid:main"
+lsload = "lsf_emulator.cli.lsload:main"
+lshosts = "lsf_emulator.cli.lshosts:main"
 
 [dependency-groups]
 dev = [
@@ -36,7 +36,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/lsfem"]
+packages = ["src/lsf_emulator"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

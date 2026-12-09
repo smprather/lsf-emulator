@@ -3,8 +3,8 @@
 import time
 from pathlib import Path
 
-from lsfem.models import DONE, EXIT
-from lsfem.store import Store
+from lsf_emulator.models import DONE, EXIT
+from lsf_emulator.store import Store
 
 
 def wait_until(predicate, timeout: float = 10.0):
@@ -37,9 +37,9 @@ def numbers_of(line: str) -> dict[str, int]:
 
 def test_finished_job_state_totals(instance):
     root, cli = instance
-    assert cli("lsfem.cli.bsub", "sleep", "0.3").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sleep", "0.3").returncode == 0
     assert wait_finished(root, 1) is not None
-    result = cli("lsfem.cli.bhist", "1")
+    result = cli("lsf_emulator.cli.bhist", "1")
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert lines[0] == "Summary of time in seconds spent in various states:"
@@ -51,8 +51,8 @@ def test_finished_job_state_totals(instance):
 
 def test_running_jobs_are_included_by_default(instance):
     _, cli = instance
-    assert cli("lsfem.cli.bsub", "sleep", "5").returncode == 0
-    result = cli("lsfem.cli.bhist")
+    assert cli("lsf_emulator.cli.bsub", "sleep", "5").returncode == 0
+    result = cli("lsf_emulator.cli.bhist")
     assert result.returncode == 0
     lines = result.stdout.splitlines()
     assert len(lines) == 3
@@ -62,7 +62,7 @@ def test_running_jobs_are_included_by_default(instance):
 
 
 def seed_old_job(root: Path, age_hours: float) -> None:
-    from lsfem.models import Job
+    from lsf_emulator.models import Job
 
     now = time.time()
     old = now - age_hours * 3600
@@ -86,25 +86,25 @@ def seed_old_job(root: Path, age_hours: float) -> None:
 def test_the_one_week_window_hides_old_jobs(root_env, run_cli, start_instance, monkeypatch):
     seed_old_job(root_env, age_hours=8 * 24)
     start_instance()
-    hidden = run_cli("lsfem.cli.bhist", "-a")
+    hidden = run_cli("lsf_emulator.cli.bhist", "-a")
     assert hidden.returncode == 1
     assert hidden.stdout == "No job found\n"
     monkeypatch.setenv("LSB_BHIST_HOURS", "200")
-    shown = run_cli("lsfem.cli.bhist", "-a")
+    shown = run_cli("lsf_emulator.cli.bhist", "-a")
     assert shown.returncode == 0
     assert "old" in shown.stdout
 
 
 def test_missing_id_is_reported(instance):
     _, cli = instance
-    result = cli("lsfem.cli.bhist", "999")
+    result = cli("lsf_emulator.cli.bhist", "999")
     assert result.returncode == 1
     assert result.stderr == "Job <999> is not found\n"
 
 
 def test_missing_array_element_is_reported(instance):
     _, cli = instance
-    assert cli("lsfem.cli.bsub", "-J", "arr[1-2]", "sleep", "0.5").returncode == 0
-    result = cli("lsfem.cli.bhist", "1[5]")
+    assert cli("lsf_emulator.cli.bsub", "-J", "arr[1-2]", "sleep", "0.5").returncode == 0
+    result = cli("lsf_emulator.cli.bhist", "1[5]")
     assert result.returncode == 1
     assert result.stderr == "Job <1[5]> is not found\n"

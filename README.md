@@ -28,11 +28,11 @@ bjobs                         # JOBID USER STAT QUEUE FROM_HOST EXEC_HOST JOB_NA
 bqueues                       # QUEUE_NAME PRIO STATUS MAX JL/U ... NJOBS PEND RUN SUSP
 bhist                         # Summary of time in seconds spent in various states
 bkill 1
-lsfem daemon status           # mbatchd is running (pid ...)
+lsf-emulator daemon status           # mbatchd is running (pid ...)
 ```
 
 The first command starts the background daemon (`mbatchd`) automatically;
-`lsfem daemon stop` stops it (and terminates any running jobs).
+`lsf-emulator daemon stop` stops it (and terminates any running jobs).
 
 ## How it works
 
@@ -44,7 +44,7 @@ variables set (`LSB_JOBID`, `LSB_JOBINDEX`, `LSB_JOBNAME`, `LSB_QUEUE`,
 its state transitions recorded for `bhist`.
 
 ```
-$LSFEM_ROOT/                 default ~/.lsfem
+$LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
   conf/lsf.conf              settings (generated on first use)
   conf/lsb.queues            queue definitions (optional)
   conf/lsb.hosts             host slot counts (optional)
@@ -76,7 +76,7 @@ $LSFEM_ROOT/                 default ~/.lsfem
 | `busers` | user names or `all`, `-l`, `-w`, `-V`; no argument shows the current user |
 | `bparams` | `-a`, `-l`, `-V` |
 | `lsid` | `-V` |
-| `lsfem` | `daemon start\|stop\|restart\|status`, `config show\|check`, `reset`, `version` |
+| `lsf-emulator` | `daemon start\|stop\|restart\|status`, `config show\|check`, `reset`, `version` |
 
 Queues are defined in `lsb.queues` (`Begin Queue` blocks: `QUEUE_NAME`,
 `PRIORITY`, `DESCRIPTION`, `HOSTS`, `USERS`, `QJOB_LIMIT`, `UJOB_LIMIT`,
@@ -87,7 +87,7 @@ group) decides who may submit to it. `lsb.params` supplies `DEFAULT_QUEUE`
 (the queue `bsub` uses without `-q`) and `MBD_SLEEP_TIME` (the dispatch
 interval, unless `LSB_SCHED_INTERVAL` is set). `lsb.hosts` supplies the
 host's `MXJ` slot count from the row naming this host, or the `default` row;
-`LSFEM_HOST_SLOTS` still wins over both. With none of the batch files
+`LSF_EMULATOR_HOST_SLOTS` still wins over both. With none of the batch files
 present, the defaults are one `normal` queue and this host with a slot per
 CPU.
 
@@ -98,13 +98,13 @@ ignored.
 
 | Variable | Meaning |
 |----------|---------|
-| `LSFEM_ROOT` | Instance root (default `~/.lsfem`) |
-| `LSF_ENVDIR` | Configuration directory (default `$LSFEM_ROOT/conf`) |
+| `LSF_EMULATOR_ROOT` | Instance root (default `~/.lsf-emulator`) |
+| `LSF_ENVDIR` | Configuration directory (default `$LSF_EMULATOR_ROOT/conf`) |
 | `LSB_BHIST_HOURS` | How far back `bhist` and `bacct` look (default 168) |
 
 `lsf.conf` settings: `LSF_CLUSTER_NAME`, `LSF_UNIT_FOR_LIMITS` (KB/MB/GB),
-`LSB_STDOUT_DIRECT`, `LSB_SCHED_INTERVAL`, `LSFEM_HOST_SLOTS`,
-`LSFEM_HOST_MEMORY_MB`.
+`LSB_STDOUT_DIRECT`, `LSB_SCHED_INTERVAL`, `LSF_EMULATOR_HOST_SLOTS`,
+`LSF_EMULATOR_HOST_MEMORY_MB`.
 
 ## Differences from real LSF
 
@@ -150,5 +150,5 @@ uv run pytest
 ```
 
 The suite runs the real daemon and CLI in isolated temporary roots
-(`LSFEM_ROOT` under `tmp_path`), including acceptance tests for both LSF
+(`LSF_EMULATOR_ROOT` under `tmp_path`), including acceptance tests for both LSF
 workflows.

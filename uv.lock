@@ -21,7 +21,7 @@ wheels = [
 ]
 
 [[package]]
-name = "lsfem"
+name = "lsf-emulator"
 version = "0.2.0"
 source = { editable = "." }
 

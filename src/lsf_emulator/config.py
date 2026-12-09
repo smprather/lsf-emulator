@@ -30,7 +30,7 @@ class Roots:
     @classmethod
     def discover(cls, env: Mapping[str, str] | None = None) -> "Roots":
         env = os.environ if env is None else env
-        root = Path(env.get("LSFEM_ROOT") or Path.home() / ".lsfem").expanduser()
+        root = Path(env.get("LSF_EMULATOR_ROOT") or Path.home() / ".lsf-emulator").expanduser()
         conf_value = env.get("LSF_ENVDIR")
         conf = Path(conf_value).expanduser() if conf_value else root / "conf"
         return cls(root=root, conf=conf, work=root / "work", log=root / "log")
@@ -46,7 +46,7 @@ class Roots:
         path = self.work / "mbatchd.sock"
         if len(str(path)) > _SOCKET_PATH_LIMIT:
             digest = hashlib.sha1(str(self.root).encode()).hexdigest()[:8]
-            return Path(f"/tmp/lsfem-{os.getuid()}-{digest}.sock")
+            return Path(f"/tmp/lsf-emulator-{os.getuid()}-{digest}.sock")
         return path
 
     @property
@@ -149,7 +149,7 @@ def parse_lsf_conf(text: str) -> dict[str, str]:
     return values
 
 
-#: The ``lsf.conf`` keys this emulator honours. ``lsfem config check`` lists
+#: The ``lsf.conf`` keys this emulator honours. ``lsf-emulator config check`` lists
 #: any other key found in the file instead of dropping it silently.
 KNOWN_LSF_CONF_KEYS = frozenset(
     {
@@ -157,8 +157,8 @@ KNOWN_LSF_CONF_KEYS = frozenset(
         "LSF_UNIT_FOR_LIMITS",
         "LSB_STDOUT_DIRECT",
         "LSB_SCHED_INTERVAL",
-        "LSFEM_HOST_SLOTS",
-        "LSFEM_HOST_MEMORY_MB",
+        "LSF_EMULATOR_HOST_SLOTS",
+        "LSF_EMULATOR_HOST_MEMORY_MB",
     }
 )
 
@@ -348,7 +348,7 @@ def load_settings(roots: Roots) -> Settings:
     """Read ``lsf.conf`` and build the settings later components consume.
 
     This is read-only: it never creates directories or config files.
-    Unknown keys are ignored here (``lsfem config check`` reports them).
+    Unknown keys are ignored here (``lsf-emulator config check`` reports them).
     """
     conf_path = roots.conf / "lsf.conf"
     conf: dict[str, str] = {}
@@ -370,17 +370,17 @@ def load_settings(roots: Roots) -> Settings:
     mxj = _mxj_for_host(parse_lsb_hosts(hosts_text) if hosts_text else ())
     hostname = socket.gethostname()
 
-    if conf.get("LSFEM_HOST_SLOTS", "").strip():
-        slots = _int_setting(conf, "LSFEM_HOST_SLOTS", 0)
+    if conf.get("LSF_EMULATOR_HOST_SLOTS", "").strip():
+        slots = _int_setting(conf, "LSF_EMULATOR_HOST_SLOTS", 0)
         if slots <= 0:
-            raise LsfError(f"Invalid LSFEM_HOST_SLOTS value: {slots!r}")
+            raise LsfError(f"Invalid LSF_EMULATOR_HOST_SLOTS value: {slots!r}")
     elif mxj is not None:
         slots = mxj
     else:
         slots = os.cpu_count() or 1
-    memory_mb = _int_setting(conf, "LSFEM_HOST_MEMORY_MB", _total_memory_mb())
+    memory_mb = _int_setting(conf, "LSF_EMULATOR_HOST_MEMORY_MB", _total_memory_mb())
     if memory_mb <= 0:
-        raise LsfError(f"Invalid LSFEM_HOST_MEMORY_MB value: {memory_mb!r}")
+        raise LsfError(f"Invalid LSF_EMULATOR_HOST_MEMORY_MB value: {memory_mb!r}")
     unit = conf.get("LSF_UNIT_FOR_LIMITS", "MB").strip().upper()
     if unit not in _MEMORY_UNITS:
         raise LsfError(f"Invalid LSF_UNIT_FOR_LIMITS value: {unit!r}")
@@ -393,7 +393,7 @@ def load_settings(roots: Roots) -> Settings:
         interval_raw = params["MBD_SLEEP_TIME"]
 
     return Settings(
-        cluster_name=conf.get("LSF_CLUSTER_NAME", "lsfem"),
+        cluster_name=conf.get("LSF_CLUSTER_NAME", "lsf-emulator"),
         unit_for_limits=unit,
         stdout_direct=_as_bool("LSB_STDOUT_DIRECT", conf.get("LSB_STDOUT_DIRECT", "Y")),
         sched_interval=_sched_interval(interval_raw or "1.0", interval_key),
@@ -464,14 +464,14 @@ def _default_queue(params: Mapping[str, str], queues: tuple[QueueConfig, ...]) -
 
 _DEFAULT_CONFIG = """\
 # LSF emulator configuration.
-LSF_CLUSTER_NAME = lsfem
+LSF_CLUSTER_NAME = lsf-emulator
 LSF_UNIT_FOR_LIMITS = MB
 LSB_STDOUT_DIRECT = Y
 LSB_SCHED_INTERVAL = 1.0
 
 # Override the detected host resources if needed.
-# LSFEM_HOST_SLOTS = 4
-# LSFEM_HOST_MEMORY_MB = 8192
+# LSF_EMULATOR_HOST_SLOTS = 4
+# LSF_EMULATOR_HOST_MEMORY_MB = 8192
 """
 
 

@@ -4,10 +4,10 @@ import getpass
 
 import pytest
 
-from lsfem.cli.bacct import parse_bacct
-from lsfem.cli.bhist import parse_bhist
-from lsfem.cli.bmod import build_fields, parse_bmod
-from lsfem.errors import LsfError
+from lsf_emulator.cli.bacct import parse_bacct
+from lsf_emulator.cli.bhist import parse_bhist
+from lsf_emulator.cli.bmod import build_fields, parse_bmod
+from lsf_emulator.errors import LsfError
 
 
 def test_bacct_parse():

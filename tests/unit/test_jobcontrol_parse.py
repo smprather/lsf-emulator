@@ -4,11 +4,11 @@ import getpass
 
 import pytest
 
-from lsfem.cli.bpeek import parse_bpeek
-from lsfem.cli.bresume import parse_bresume
-from lsfem.cli.bstop import parse_bstop
-from lsfem.cli.bwait import parse_bwait
-from lsfem.errors import LsfError
+from lsf_emulator.cli.bpeek import parse_bpeek
+from lsf_emulator.cli.bresume import parse_bresume
+from lsf_emulator.cli.bstop import parse_bstop
+from lsf_emulator.cli.bwait import parse_bwait
+from lsf_emulator.errors import LsfError
 
 
 @pytest.mark.parametrize("parse", [parse_bstop, parse_bresume])

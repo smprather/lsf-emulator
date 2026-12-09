@@ -1,8 +1,8 @@
 """Unit tests for the pure scheduler."""
 
-from lsfem.config import HostConfig, QueueConfig
-from lsfem.models import PEND, RUN, Job
-from lsfem.scheduler import Capacity, capacity, choose, dispatch_order, pending_reason
+from lsf_emulator.config import HostConfig, QueueConfig
+from lsf_emulator.models import PEND, RUN, Job
+from lsf_emulator.scheduler import Capacity, capacity, choose, dispatch_order, pending_reason
 
 
 def make_job(**overrides):

@@ -1,4 +1,4 @@
-"""The ``lsfem`` administration command."""
+"""The ``lsf-emulator`` administration command."""
 
 import shutil
 import sys
@@ -9,7 +9,7 @@ from .config import KNOWN_LSF_CONF_KEYS, Roots, load_settings, parse_lsf_conf
 from .errors import LsfError
 
 _USAGE = """\
-usage: lsfem <command> [args]
+usage: lsf-emulator <command> [args]
 
 commands:
   daemon start|stop|restart|status
@@ -38,7 +38,7 @@ def _dispatch(args: list[str]) -> int:
         print(_USAGE, end="")
         return 0
     if command == "version" and not rest:
-        print(f"lsfem {__version__} ({EMULATOR_NAME})")
+        print(f"lsf-emulator {__version__} ({EMULATOR_NAME})")
         return 0
     if command == "daemon":
         return _daemon(rest)
@@ -46,18 +46,18 @@ def _dispatch(args: list[str]) -> int:
         return _config(rest)
     if command == "reset" and not rest:
         return _reset()
-    raise LsfError(f"lsfem: unknown command: {' '.join(args)}", exit_code=2)
+    raise LsfError(f"lsf-emulator: unknown command: {' '.join(args)}", exit_code=2)
 
 
 def _daemon(args: list[str]) -> int:
     if not args:
-        raise LsfError("lsfem: daemon requires an action", exit_code=2)
+        raise LsfError("lsf-emulator: daemon requires an action", exit_code=2)
     if args[0] in ("-h", "--help"):
         print(_USAGE, end="")
         return 0
     action, rest = args[0], args[1:]
     if rest:
-        raise LsfError(f"lsfem: unexpected arguments: {' '.join(rest)}", exit_code=2)
+        raise LsfError(f"lsf-emulator: unexpected arguments: {' '.join(rest)}", exit_code=2)
     roots = Roots.discover()
     if action == "start":
         before = daemon.status(roots)
@@ -86,24 +86,24 @@ def _daemon(args: list[str]) -> int:
             return 0
         print("mbatchd is not running")
         return 1
-    raise LsfError(f"lsfem: unknown daemon action: {action}", exit_code=2)
+    raise LsfError(f"lsf-emulator: unknown daemon action: {action}", exit_code=2)
 
 
 def _config(args: list[str]) -> int:
     if not args:
-        raise LsfError("lsfem: config requires an action", exit_code=2)
+        raise LsfError("lsf-emulator: config requires an action", exit_code=2)
     if args[0] in ("-h", "--help"):
         print(_USAGE, end="")
         return 0
     action, rest = args[0], args[1:]
     if rest:
-        raise LsfError(f"lsfem: unexpected arguments: {' '.join(rest)}", exit_code=2)
+        raise LsfError(f"lsf-emulator: unexpected arguments: {' '.join(rest)}", exit_code=2)
     roots = Roots.discover()
     if action == "show":
         return _config_show(roots)
     if action == "check":
         return _config_check(roots)
-    raise LsfError(f"lsfem: unknown config action: {action}", exit_code=2)
+    raise LsfError(f"lsf-emulator: unknown config action: {action}", exit_code=2)
 
 
 def _config_show(roots: Roots) -> int:
@@ -114,8 +114,8 @@ def _config_show(roots: Roots) -> int:
         f"LSF_UNIT_FOR_LIMITS = {settings.unit_for_limits}",
         f"LSB_STDOUT_DIRECT = {'Y' if settings.stdout_direct else 'N'}",
         f"LSB_SCHED_INTERVAL = {settings.sched_interval}",
-        f"LSFEM_HOST_SLOTS = {host.slots}",
-        f"LSFEM_HOST_MEMORY_MB = {host.memory_mb}",
+        f"LSF_EMULATOR_HOST_SLOTS = {host.slots}",
+        f"LSF_EMULATOR_HOST_MEMORY_MB = {host.memory_mb}",
         f"DEFAULT_QUEUE = {settings.default_queue}",
         f"HOST {host.name} SLOTS {host.slots} MEMORY_MB {host.memory_mb}",
     ]

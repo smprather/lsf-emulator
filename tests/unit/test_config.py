@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from lsfem.config import (
+from lsf_emulator.config import (
     DEFAULT_QUEUE,
     HostConfig,
     QueueConfig,
@@ -18,19 +18,19 @@ from lsfem.config import (
     parse_lsb_queues,
     write_default_config,
 )
-from lsfem.errors import LsfError
+from lsf_emulator.errors import LsfError
 
 
 def test_discover_defaults():
     roots = Roots.discover({})
-    assert roots.root == Path.home() / ".lsfem"
+    assert roots.root == Path.home() / ".lsf-emulator"
     assert roots.conf == roots.root / "conf"
     assert roots.work == roots.root / "work"
     assert roots.log == roots.root / "log"
 
 
 def test_discover_uses_environment_overrides():
-    roots = Roots.discover({"LSFEM_ROOT": "/x", "LSF_ENVDIR": "/y"})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": "/x", "LSF_ENVDIR": "/y"})
     assert roots.root == Path("/x")
     assert roots.conf == Path("/y")
     assert roots.work == Path("/x/work")
@@ -39,36 +39,36 @@ def test_discover_uses_environment_overrides():
 
 def test_discover_expands_user_in_environment_paths(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    roots = Roots.discover({"LSFEM_ROOT": "~/root", "LSF_ENVDIR": "~/conf"})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": "~/root", "LSF_ENVDIR": "~/conf"})
     assert roots.root == tmp_path / "root"
     assert roots.conf == tmp_path / "conf"
 
 
 def test_discover_does_not_resolve_paths():
-    roots = Roots.discover({"LSFEM_ROOT": "/x/../y"})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": "/x/../y"})
     assert roots.root == Path("/x/../y")
     assert str(roots.root) == "/x/../y"
 
 
 def test_socket_path_lives_in_work_dir():
-    roots = Roots.discover({"LSFEM_ROOT": "/x"})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": "/x"})
     assert roots.socket_path() == Path("/x/work/mbatchd.sock")
 
 
 def test_socket_path_falls_back_to_tmp_when_too_long():
     root = "/" + "a" * 139
     assert len(root) == 140
-    roots = Roots.discover({"LSFEM_ROOT": root})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": root})
     path = roots.socket_path()
     assert path.parent == Path("/tmp")
-    assert re.fullmatch(rf"lsfem-{os.getuid()}-[0-9a-f]{{8}}\.sock", path.name)
+    assert re.fullmatch(rf"lsf-emulator-{os.getuid()}-[0-9a-f]{{8}}\.sock", path.name)
     assert len(str(path)) < 100
     # The fallback is deterministic for a given root.
     assert roots.socket_path() == path
 
 
 def test_work_paths():
-    roots = Roots.discover({"LSFEM_ROOT": "/x"})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": "/x"})
     assert roots.state_db == Path("/x/work/state.db")
     assert roots.pid_file == Path("/x/work/mbatchd.pid")
     assert roots.lock_file == Path("/x/work/mbatchd.lock")
@@ -77,7 +77,7 @@ def test_work_paths():
 
 
 def test_ensure_creates_conf_work_and_log(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path / "root")})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path / "root")})
     roots.ensure()
     assert roots.conf.is_dir()
     assert roots.work.is_dir()
@@ -104,9 +104,9 @@ def test_memory_to_mb(value, unit, expected):
 
 
 def test_load_settings_defaults(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path / "root")})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path / "root")})
     settings = load_settings(roots)
-    assert settings.cluster_name == "lsfem"
+    assert settings.cluster_name == "lsf-emulator"
     assert settings.unit_for_limits == "MB"
     assert settings.stdout_direct is True
     assert settings.sched_interval == 1.0
@@ -121,21 +121,21 @@ def test_load_settings_defaults(tmp_path):
 
 
 def test_settings_lookups(tmp_path):
-    settings = load_settings(Roots.discover({"LSFEM_ROOT": str(tmp_path)}))
+    settings = load_settings(Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path)}))
     assert settings.queue("normal") is settings.queues[0]
     assert settings.queue("missing") is None
 
 
 def test_load_settings_reads_lsf_conf(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path)})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path)})
     roots.ensure()
     (roots.conf / "lsf.conf").write_text(
         "LSF_CLUSTER_NAME = test\n"
         "LSF_UNIT_FOR_LIMITS = GB\n"
         "LSB_STDOUT_DIRECT = N\n"
         "LSB_SCHED_INTERVAL = 0.5\n"
-        "LSFEM_HOST_SLOTS = 3\n"
-        "LSFEM_HOST_MEMORY_MB = 2048\n"
+        "LSF_EMULATOR_HOST_SLOTS = 3\n"
+        "LSF_EMULATOR_HOST_MEMORY_MB = 2048\n"
     )
     settings = load_settings(roots)
     assert settings.cluster_name == "test"
@@ -148,7 +148,7 @@ def test_load_settings_reads_lsf_conf(tmp_path):
 
 
 def test_load_settings_ignores_unknown_keys(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path)})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path)})
     roots.ensure()
     (roots.conf / "lsf.conf").write_text("LSF_CLUSTER_NAME = test\nNOT_A_KEY = 1\n")
     assert load_settings(roots).cluster_name == "test"
@@ -156,12 +156,12 @@ def test_load_settings_ignores_unknown_keys(tmp_path):
 
 def test_load_settings_creates_nothing(tmp_path):
     root = tmp_path / "root"
-    load_settings(Roots.discover({"LSFEM_ROOT": str(root)}))
+    load_settings(Roots.discover({"LSF_EMULATOR_ROOT": str(root)}))
     assert not root.exists()
 
 
 def test_write_default_config_creates_lsf_conf(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path / "root")})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path / "root")})
     write_default_config(roots)
     path = roots.conf / "lsf.conf"
     assert path.is_file()
@@ -169,17 +169,17 @@ def test_write_default_config_creates_lsf_conf(tmp_path):
 
 
 def test_default_config_round_trips(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path / "root")})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path / "root")})
     write_default_config(roots)
     settings = load_settings(roots)
-    assert settings.cluster_name == "lsfem"
+    assert settings.cluster_name == "lsf-emulator"
     assert settings.unit_for_limits == "MB"
     assert settings.stdout_direct is True
     assert settings.sched_interval == 1.0
 
 
 def test_write_default_config_does_not_overwrite(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path / "root")})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path / "root")})
     write_default_config(roots)
     path = roots.conf / "lsf.conf"
     path.write_text("LSF_CLUSTER_NAME = edited\n")
@@ -188,7 +188,7 @@ def test_write_default_config_does_not_overwrite(tmp_path):
 
 
 def test_load_settings_rejects_invalid_sched_interval(tmp_path):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path)})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path)})
     roots.ensure()
     (roots.conf / "lsf.conf").write_text("LSB_SCHED_INTERVAL = fast\n")
     with pytest.raises(LsfError, match="LSB_SCHED_INTERVAL"):
@@ -196,7 +196,7 @@ def test_load_settings_rejects_invalid_sched_interval(tmp_path):
 
 
 def write_conf(tmp_path, text: str) -> Roots:
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path)})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path)})
     roots.ensure()
     (roots.conf / "lsf.conf").write_text(text)
     return roots
@@ -232,7 +232,7 @@ def test_load_settings_rejects_an_unknown_memory_unit(tmp_path):
         load_settings(roots)
 
 
-@pytest.mark.parametrize("key", ["LSFEM_HOST_SLOTS", "LSFEM_HOST_MEMORY_MB"])
+@pytest.mark.parametrize("key", ["LSF_EMULATOR_HOST_SLOTS", "LSF_EMULATOR_HOST_MEMORY_MB"])
 def test_load_settings_rejects_non_positive_resources(tmp_path, key):
     roots = write_conf(tmp_path, f"{key} = 0\n")
     with pytest.raises(LsfError, match=key):
@@ -353,7 +353,7 @@ def test_parse_lsb_params_strips_comments():
 
 
 def write_files(tmp_path, **files):
-    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path)})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path)})
     roots.ensure()
     for name, text in files.items():
         (roots.conf / name).write_text(text)
@@ -377,7 +377,7 @@ def test_load_settings_reads_lsb_queues(tmp_path):
 
 
 def test_load_settings_defaults_to_the_normal_queue(tmp_path):
-    settings = load_settings(Roots.discover({"LSFEM_ROOT": str(tmp_path)}))
+    settings = load_settings(Roots.discover({"LSF_EMULATOR_ROOT": str(tmp_path)}))
     assert settings.default_queue == "normal"
     assert settings.params == ()
 
@@ -463,7 +463,7 @@ def test_parse_lsb_queues_reads_per_processor_and_per_host_limits():
 def test_queue_allows_user():
     import getpass
 
-    from lsfem.config import queue_allows_user
+    from lsf_emulator.config import queue_allows_user
 
     me = getpass.getuser()
     assert queue_allows_user(QueueConfig(name="q"), me)
@@ -481,7 +481,7 @@ def test_load_settings_host_slots_setting_wins_over_mxj(tmp_path):
     roots = write_files(
         tmp_path,
         **{
-            "lsf.conf": "LSFEM_HOST_SLOTS = 3\n",
+            "lsf.conf": "LSF_EMULATOR_HOST_SLOTS = 3\n",
             "lsb.hosts": (
                 "Begin Host\nHOST_NAME MXJ\n"
                 f"{socket.gethostname()} 9\nEnd Host\n"

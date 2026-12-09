@@ -1,7 +1,7 @@
 import pytest
 
-from lsfem.errors import LsfError
-from lsfem.models import (
+from lsf_emulator.errors import LsfError
+from lsf_emulator.models import (
     PEND,
     Job,
     JobName,

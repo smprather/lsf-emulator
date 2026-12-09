@@ -8,8 +8,8 @@ daemon runs.
 import time
 from pathlib import Path
 
-from lsfem.models import DONE, EXIT, PEND, RUN, Job
-from lsfem.store import Store
+from lsf_emulator.models import DONE, EXIT, PEND, RUN, Job
+from lsf_emulator.store import Store
 
 
 def write_conf(root: Path, text: str) -> None:
@@ -93,7 +93,7 @@ def wait_until(predicate, timeout: float = 10.0):
 
 
 def test_two_jobs_both_reach_done(root_env, start_instance):
-    write_conf(root_env, "LSFEM_HOST_SLOTS = 2\nLSB_SCHED_INTERVAL = 0.05\n")
+    write_conf(root_env, "LSF_EMULATOR_HOST_SLOTS = 2\nLSB_SCHED_INTERVAL = 0.05\n")
     seed(root_env, make_job(root_env, id=1, command="sleep 0.1"),
          make_job(root_env, id=2, command="sleep 0.1"))
     start_instance()
@@ -101,7 +101,7 @@ def test_two_jobs_both_reach_done(root_env, start_instance):
 
 
 def test_second_job_waits_for_slots(root_env, start_instance):
-    write_conf(root_env, "LSFEM_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n")
+    write_conf(root_env, "LSF_EMULATOR_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n")
     seed(root_env, make_job(root_env, id=1, command="sleep 0.5"),
          make_job(root_env, id=2, command="sleep 0.1"))
     start_instance()
@@ -184,7 +184,7 @@ def test_daemon_stop_terminates_running_job(root_env, run_cli, start_instance):
     assert wait_until(lambda: read_job(root_env, 1).status == RUN)
     pgid = read_job(root_env, 1).pgid
 
-    result = run_cli("lsfem.admin", "daemon", "stop")
+    result = run_cli("lsf_emulator.admin", "daemon", "stop")
     assert result.returncode == 0, result.stderr
 
     job = read_job(root_env, 1)

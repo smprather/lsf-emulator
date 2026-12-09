@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from lsfem.models import DONE, EXIT, PEND, RUN, Job
-from lsfem.output import (
+from lsf_emulator.models import DONE, EXIT, PEND, RUN, Job
+from lsf_emulator.output import (
     bjobs_long,
     bjobs_table,
     format_time,

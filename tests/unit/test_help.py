@@ -2,8 +2,8 @@
 
 import pytest
 
-from lsfem.cli.common import print_help_if_requested
-from lsfem.cli.helptext import COMMAND_HELP, HELP_VALUE_OPTIONS
+from lsf_emulator.cli.common import print_help_if_requested
+from lsf_emulator.cli.helptext import COMMAND_HELP, HELP_VALUE_OPTIONS
 
 TEXT = "usage: demo [options]\n"
 

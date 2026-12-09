@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from lsfem.cli.bjobs import parse_bjobs
-from lsfem.errors import LsfError
-from lsfem.models import RUN, Job
-from lsfem.output import bjobs_custom, bjobs_json
+from lsf_emulator.cli.bjobs import parse_bjobs
+from lsf_emulator.errors import LsfError
+from lsf_emulator.models import RUN, Job
+from lsf_emulator.output import bjobs_custom, bjobs_json
 
 
 def make_job(**overrides) -> Job:

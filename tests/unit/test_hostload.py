@@ -1,6 +1,6 @@
 """Unit test for reading the local host load."""
 
-from lsfem.hostload import read_host_load
+from lsf_emulator.hostload import read_host_load
 
 
 def test_read_host_load_reports_sane_values():

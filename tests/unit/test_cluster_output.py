@@ -1,7 +1,7 @@
 """Unit tests for the M2 cluster-view output formats."""
 
-from lsfem.hostload import HostLoad, format_size_mb
-from lsfem.output import (
+from lsf_emulator.hostload import HostLoad, format_size_mb
+from lsf_emulator.output import (
     ClusterParams,
     HostRow,
     QueueRow,

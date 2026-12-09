@@ -4,8 +4,8 @@ import signal
 
 import pytest
 
-from lsfem.cli.bkill import parse_bkill
-from lsfem.errors import LsfError
+from lsf_emulator.cli.bkill import parse_bkill
+from lsf_emulator.errors import LsfError
 
 
 def test_defaults():

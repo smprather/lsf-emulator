@@ -725,7 +725,7 @@ class Daemon:
             path.unlink()
         server = _Server(path, self)
         self._scheduler = threading.Thread(
-            target=self._scheduler_loop, name="lsfem-scheduler", daemon=True
+            target=self._scheduler_loop, name="lsf-emulator-scheduler", daemon=True
         )
         self._scheduler.start()
         logging.info("mbatchd listening on %s (pid %d)", path, os.getpid())
@@ -866,7 +866,7 @@ class Daemon:
         monitor = threading.Thread(
             target=self._monitor,
             args=(resolved, spawned.pid, copies),
-            name=f"lsfem-monitor-{job.id}.{job.index}",
+            name=f"lsf-emulator-monitor-{job.id}.{job.index}",
             daemon=True,
         )
         with self._lock:

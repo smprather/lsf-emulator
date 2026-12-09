@@ -2,14 +2,14 @@
 
 import pytest
 
-from lsfem.cli.bhosts import parse_bhosts
-from lsfem.cli.bparams import parse_bparams
-from lsfem.cli.bqueues import parse_bqueues
-from lsfem.cli.busers import parse_busers
-from lsfem.cli.lsid import parse_lsid
-from lsfem.cli.lshosts import parse_lshosts
-from lsfem.cli.lsload import parse_lsload
-from lsfem.errors import LsfError
+from lsf_emulator.cli.bhosts import parse_bhosts
+from lsf_emulator.cli.bparams import parse_bparams
+from lsf_emulator.cli.bqueues import parse_bqueues
+from lsf_emulator.cli.busers import parse_busers
+from lsf_emulator.cli.lsid import parse_lsid
+from lsf_emulator.cli.lshosts import parse_lshosts
+from lsf_emulator.cli.lsload import parse_lsload
+from lsf_emulator.errors import LsfError
 
 
 def test_bqueues_parse():

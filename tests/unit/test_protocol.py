@@ -1,7 +1,7 @@
 import pytest
 
-from lsfem.errors import LsfError
-from lsfem.protocol import (
+from lsf_emulator.errors import LsfError
+from lsf_emulator.protocol import (
     PROTOCOL_VERSION,
     decode,
     encode,

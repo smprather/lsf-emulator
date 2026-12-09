@@ -41,7 +41,7 @@ def call(
         if exc.message.startswith("Unknown command:"):
             raise LsfError(
                 "mbatchd is running an older version and does not understand"
-                f" this request. Restart it with: lsfem daemon restart",
+                f" this request. Restart it with: lsf-emulator daemon restart",
                 exc.exit_code,
             ) from None
         raise

@@ -2,10 +2,10 @@
 
 import pytest
 
-from lsfem.cli.bsub import parse_bsub
-from lsfem.errors import LsfError
-from lsfem.models import DONE, EXIT, PEND, RUN, Job
-from lsfem.scheduler import dependencies_satisfied, dependency_selectors
+from lsf_emulator.cli.bsub import parse_bsub
+from lsf_emulator.errors import LsfError
+from lsf_emulator.models import DONE, EXIT, PEND, RUN, Job
+from lsf_emulator.scheduler import dependencies_satisfied, dependency_selectors
 
 
 def make_job(job_id, index=0, status=PEND, exit_code=None, array_id=None):

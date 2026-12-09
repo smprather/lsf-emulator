@@ -2,10 +2,10 @@
 
 import pytest
 
-from lsfem.cli.bsub import parse_bsub, parse_runtime_limit
-from lsfem.cli.common import parse_job_ids
-from lsfem.errors import LsfError
-from lsfem.models import JobName
+from lsf_emulator.cli.bsub import parse_bsub, parse_runtime_limit
+from lsf_emulator.cli.common import parse_job_ids
+from lsf_emulator.errors import LsfError
+from lsf_emulator.models import JobName
 
 
 def test_defaults_with_a_plain_command():

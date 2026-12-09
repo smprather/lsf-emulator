@@ -1,6 +1,6 @@
 """Unit tests for the bhist table."""
 
-from lsfem.output import StateTotals, bhist_table
+from lsf_emulator.output import StateTotals, bhist_table
 
 
 def totals(display_id="1", user="me", name="job", pend=2, run=10):
