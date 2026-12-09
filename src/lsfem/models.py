@@ -12,7 +12,7 @@ SUSPENDED = (PSUSP, USUSP, SSUSP)
 
 _BAD_JOB_NAME = "Bad job name. Job not submitted."
 _ARRAY_NAME = re.compile(
-    r"^(?P<name>[^\[\]]*)\[(?P<indices>[^\[\]]*)\](?:%(?P<max_running>\d+))?$"
+    r"^(?P<name>[^\[\]]*)\[(?P<indices>[^\[\]]*)\](?:%(?P<max_running>\d+))?\Z"
 )
 
 

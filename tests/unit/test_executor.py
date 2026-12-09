@@ -138,7 +138,7 @@ def test_job_environment_sets_lsf_variables():
     assert env["LSB_SUBMIT_DIR"] == "/work/x"
     assert env["LSB_JOBFILENAME"] == str(script_path)
     assert env["LSB_OUTPUTFILE"] == "/logs/out"
-    assert env["LSB_ERRORFFILE"] == "/spool/err"
+    assert env["LSB_ERRORFILE"] == "/spool/err"
     assert env["LSB_ARRAY_JOBID"] == "42"
     assert "LSB_PARENT_ONLY" not in env
     assert base["LSB_JOBID"] == "999"

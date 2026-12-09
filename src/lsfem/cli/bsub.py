@@ -96,8 +96,18 @@ def bsub_directives(script: str) -> list[str]:
         if stripped.startswith("#BSUB") and (
             len(stripped) == 5 or stripped[5].isspace()
         ):
-            tokens.extend(shlex.split(stripped[5:]))
+            try:
+                tokens.extend(shlex.split(stripped[5:]))
+            except ValueError:
+                raise LsfError(
+                    "Bad #BSUB directive. Job not submitted."
+                ) from None
     return tokens
+
+
+def _runtime_limit(text: str) -> int | None:
+    """A -W runtime limit in seconds, or None when it means "no limit"."""
+    return parse_runtime_limit(text) or None
 
 
 def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
@@ -124,7 +134,7 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
             _positive_int(values["-M"], "-M") if "-M" in values else None
         ),
         runtime_limit_s=(
-            parse_runtime_limit(values["-W"]) if "-W" in values else None
+            _runtime_limit(values["-W"]) if "-W" in values else None
         ),
         project=values.get("-P", "default"),
         stdout=values.get("-o"),
@@ -215,7 +225,7 @@ def _bsub(argv: list[str]) -> int:
         user=getpass.getuser(),
         env=dict(os.environ),
     )
-    print(f"Job <{result['id']}> is submitted to queue <{opts.queue}>.")
+    print(f"Job <{result['id']}> is submitted to queue <{opts.queue}>.", flush=True)
     if not opts.wait:
         return 0
     print("Waiting for dispatch", file=sys.stderr)

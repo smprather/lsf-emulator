@@ -53,6 +53,14 @@ class DaemonStatus:
     pid: int | None = None
 
 
+class _DaemonStop(Exception):
+    """Raised in the main thread when mbatchd receives SIGTERM or SIGINT."""
+
+
+def _request_daemon_stop(signum: int, frame: object) -> None:
+    raise _DaemonStop()
+
+
 def status(roots: Roots) -> DaemonStatus:
     """Report whether mbatchd is running for this root."""
     pid = _read_pid(roots.pid_file)
@@ -328,6 +336,8 @@ class Daemon:
             }
             rows.append(
                 {
+                    "id": job.id,
+                    "index": job.index,
                     "display_id": job.display_id(),
                     "user": job.user,
                     "name": job.name,
@@ -381,6 +391,9 @@ class Daemon:
             else:
                 reason = "TERM_ADMIN" if sig in (signal.SIGTERM, signal.SIGKILL) else ""
                 self.signal_job(job, sig, reason)
+                if sig in (signal.SIGTERM, signal.SIGKILL):
+                    # Escalate to KILL if the job ignores TERM.
+                    self._kill_deadlines[(job.id, job.index)] = now + self.KILL_GRACE
         not_found = [
             f"{job_id}[{index}]" if index is not None else str(job_id)
             for job_id, index in ids or ()
@@ -404,9 +417,18 @@ class Daemon:
         )
         self._scheduler.start()
         logging.info("mbatchd listening on %s (pid %d)", path, os.getpid())
+        old_handlers = {
+            sig: signal.signal(sig, _request_daemon_stop)
+            for sig in (signal.SIGTERM, signal.SIGINT)
+        }
         try:
-            server.serve_forever()
+            try:
+                server.serve_forever()
+            except _DaemonStop:
+                logging.info("mbatchd received a termination signal")
         finally:
+            for sig, handler in old_handlers.items():
+                signal.signal(sig, handler)
             self._halt.set()
             self._wake.set()
             if self._scheduler is not None:
@@ -468,10 +490,11 @@ class Daemon:
         occupying = self.store.list_jobs(statuses=(RUN, USUSP, SSUSP))
         left = capacity(host, occupying)
         for job in self.store.pending_jobs():
-            self.store.set_reason(
-                job.id, job.index,
-                pending_reason(job, left, queues, array_max_running=array_caps),
+            reason = pending_reason(
+                job, left, queues, array_max_running=array_caps
             )
+            if job.reason != reason:
+                self.store.set_reason(job.id, job.index, reason)
         return dispatched
 
     def run_job(self, job: Job, now: float) -> None:
@@ -612,13 +635,15 @@ class Daemon:
     def check_runtime_limits(self, now: float) -> int:
         """TERM jobs past their runtime limit, KILLing those that linger."""
         terminated = 0
-        for job in self.store.list_jobs(statuses=(RUN,)):
+        for job in self.store.list_jobs(statuses=(RUN, USUSP, SSUSP)):
             key = (job.id, job.index)
             deadline = self._kill_deadlines.get(key)
             if deadline is not None:
                 if now >= deadline:
                     self._signal_job(job, signal.SIGKILL)
                     self._kill_deadlines.pop(key, None)
+                continue
+            if job.status != RUN:
                 continue
             if (
                 job.runtime_limit_s is not None
@@ -811,7 +836,8 @@ def _pid_alive(pid: int) -> bool:
 
 def _lock_held(path: Path) -> bool:
     try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        # Never create the lock file: status checks must not have side effects.
+        fd = os.open(path, os.O_RDWR)
     except OSError:
         return False
     try:

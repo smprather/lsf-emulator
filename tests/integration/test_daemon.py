@@ -18,7 +18,12 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    return True
+    # kill(0) also succeeds for zombies, which are dead for our purposes.
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return True
+    return stat.rsplit(")", 1)[-1].split()[0] != "Z"
 
 
 def _read_pid(root) -> int:
@@ -238,3 +243,58 @@ def test_instance_directories_and_socket_are_private(root_env, run_cli):
     finally:
         _stop(run_cli)
 
+
+def test_status_does_not_create_the_lock_file(root_env, run_cli):
+    result = run_cli("lsfem.admin", "daemon", "status")
+    assert result.returncode == 1
+    assert not (root_env / "work" / "mbatchd.lock").exists()
+
+
+def test_status_with_a_live_stale_pid_does_not_create_the_lock(root_env, run_cli):
+    work = root_env / "work"
+    work.mkdir(parents=True)
+    (work / "mbatchd.pid").write_text(f"{os.getpid()}\n")
+    result = run_cli("lsfem.admin", "daemon", "status")
+    assert result.returncode == 1
+    assert not (work / "mbatchd.lock").exists()
+
+
+def test_sigterm_stops_the_daemon_and_terminates_its_job(
+    root_env, run_cli, start_instance
+):
+    start_instance()
+    assert run_cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
+    assert _wait_until(lambda: _read_job(root_env, 1).status == "RUN") is not None
+    pid = _read_pid(root_env)
+    os.kill(pid, signal.SIGTERM)
+    assert _wait_until(lambda: not _pid_alive(pid))
+    assert _read_job(root_env, 1).status == "EXIT"
+    assert run_cli("lsfem.admin", "daemon", "status").returncode == 1
+
+
+def test_version_prints_the_emulator_identity(root_env, run_cli):
+    result = run_cli("lsfem.admin", "version")
+    assert result.returncode == 0
+    assert result.stdout == "lsfem 0.1.0 (LSF emulator)\n"
+
+
+def test_restart_starts_a_new_pid(root_env, run_cli):
+    try:
+        _start(run_cli)
+        first = _read_pid(root_env)
+        result = run_cli("lsfem.admin", "daemon", "restart")
+        assert result.returncode == 0, result.stderr
+        second = _read_pid(root_env)
+        assert second != first
+        assert _pid_alive(second)
+    finally:
+        _stop(run_cli)
+
+
+def test_config_check_reports_a_bad_value(root_env, run_cli):
+    conf = root_env / "conf"
+    conf.mkdir(parents=True)
+    (conf / "lsf.conf").write_text("LSB_SCHED_INTERVAL = fast\n")
+    result = run_cli("lsfem.admin", "config", "check")
+    assert result.returncode == 255
+    assert "LSB_SCHED_INTERVAL" in result.stderr

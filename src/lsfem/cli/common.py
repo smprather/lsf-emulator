@@ -44,3 +44,28 @@ def parse_job_ids(tokens: Iterable[str]) -> tuple[tuple[int, int | None], ...]:
         except ValueError:
             raise LsfError(f"Bad job ID <{text}>.") from None
     return tuple(ids)
+
+
+def missing_job_ids(
+    requested: Iterable[tuple[int, int | None]],
+    found: Iterable[tuple[int, int]],
+) -> list[tuple[int, int | None]]:
+    """The selectors in ``requested`` with no match among ``found`` elements.
+
+    A selector without an index matches any element of that job.
+    """
+    available = set(found)
+    matching_ids = {job_id for job_id, _ in available}
+    return [
+        (job_id, index)
+        for job_id, index in dict.fromkeys(requested)
+        if (
+            (index is not None and (job_id, index) not in available)
+            or (index is None and job_id not in matching_ids)
+        )
+    ]
+
+
+def format_job_selector(job_id: int, index: int | None) -> str:
+    """A job selector as LSF displays it: ``12`` or ``12[4]``."""
+    return str(job_id) if index is None else f"{job_id}[{index}]"

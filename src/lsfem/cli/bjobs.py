@@ -11,7 +11,7 @@ from ..config import Roots
 from ..errors import LsfError
 from ..models import DONE, EXIT, PEND, PSUSP, RUN, SSUSP, USUSP, job_from_dict
 from ..output import bjobs_long, bjobs_table, version_line
-from .common import parse_job_ids, run_main
+from .common import format_job_selector, missing_job_ids, parse_job_ids, run_main
 
 #: The states bare bjobs shows: LSF's "pending, running and suspended".
 _ACTIVE = (PEND, PSUSP, RUN, USUSP, SSUSP)
@@ -88,12 +88,15 @@ def _bjobs(argv: list[str]) -> int:
         print(version_line("bjobs"))
         return 0
     opts = parse_bjobs(argv)
-    if opts.done:
-        statuses: list[str] | None = [DONE, EXIT]
-    elif opts.pending:
-        statuses = [PEND, PSUSP]
-    elif opts.running:
-        statuses = [RUN, USUSP, SSUSP]
+    statuses: list[str] | None = None
+    if opts.pending or opts.running or opts.done:
+        statuses = []
+        if opts.pending:
+            statuses.extend((PEND, PSUSP))
+        if opts.running:
+            statuses.extend((RUN, USUSP, SSUSP))
+        if opts.done:
+            statuses.extend((DONE, EXIT))
     elif opts.ids or opts.all_users:
         statuses = None
     else:
@@ -126,10 +129,9 @@ def _report(jobs: list, opts: BjobsOptions) -> int:
     if not jobs and not opts.ids:
         print("No job found")
         return 1
-    found = {job.id for job in jobs}
-    missing = [job_id for job_id, _ in opts.ids if job_id not in found]
-    for job_id in dict.fromkeys(missing):
-        print(f"Job <{job_id}> is not found", file=sys.stderr)
+    missing = missing_job_ids(opts.ids, ((job.id, job.index) for job in jobs))
+    for job_id, index in missing:
+        print(f"Job <{format_job_selector(job_id, index)}> is not found", file=sys.stderr)
     return 0 if jobs else 1
 
 

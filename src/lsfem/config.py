@@ -1,6 +1,7 @@
 """Root directory discovery and LSF-style configuration."""
 
 import hashlib
+import math
 import os
 import socket
 from collections.abc import Mapping
@@ -136,15 +137,29 @@ def load_settings(roots: Roots) -> Settings:
     Unknown keys are ignored here (``lsfem config check`` reports them).
     """
     conf_path = roots.conf / "lsf.conf"
-    conf = parse_lsf_conf(conf_path.read_text()) if conf_path.is_file() else {}
+    conf: dict[str, str] = {}
+    if conf_path.is_file():
+        try:
+            conf = parse_lsf_conf(conf_path.read_text())
+        except OSError as exc:
+            raise LsfError(
+                f"Cannot read {conf_path}: {exc.strerror or exc}"
+            ) from None
 
     slots = _int_setting(conf, "LSFEM_HOST_SLOTS", os.cpu_count() or 1)
+    if slots <= 0:
+        raise LsfError(f"Invalid LSFEM_HOST_SLOTS value: {slots!r}")
     memory_mb = _int_setting(conf, "LSFEM_HOST_MEMORY_MB", _total_memory_mb())
+    if memory_mb <= 0:
+        raise LsfError(f"Invalid LSFEM_HOST_MEMORY_MB value: {memory_mb!r}")
+    unit = conf.get("LSF_UNIT_FOR_LIMITS", "MB").strip().upper()
+    if unit not in _MEMORY_UNITS:
+        raise LsfError(f"Invalid LSF_UNIT_FOR_LIMITS value: {unit!r}")
 
     return Settings(
         cluster_name=conf.get("LSF_CLUSTER_NAME", "lsfem"),
-        unit_for_limits=conf.get("LSF_UNIT_FOR_LIMITS", "MB").strip().upper(),
-        stdout_direct=_as_bool(conf.get("LSB_STDOUT_DIRECT", "Y")),
+        unit_for_limits=unit,
+        stdout_direct=_as_bool("LSB_STDOUT_DIRECT", conf.get("LSB_STDOUT_DIRECT", "Y")),
         sched_interval=_sched_interval(conf.get("LSB_SCHED_INTERVAL", "1.0")),
         queues=(QueueConfig(name=DEFAULT_QUEUE, priority=30),),
         hosts=(HostConfig(name=socket.gethostname(), slots=slots, memory_mb=memory_mb),),
@@ -172,15 +187,35 @@ def write_default_config(roots: Roots) -> None:
         path.write_text(_DEFAULT_CONFIG)
 
 
-def _as_bool(raw: str) -> bool:
-    return raw.strip().upper() in {"Y", "YES", "TRUE", "1"}
+_MEMORY_UNITS = frozenset(("KB", "MB", "GB"))
+
+_BOOL_VALUES = {
+    "y": True,
+    "yes": True,
+    "true": True,
+    "1": True,
+    "n": False,
+    "no": False,
+    "false": False,
+    "0": False,
+}
+
+
+def _as_bool(key: str, raw: str) -> bool:
+    value = _BOOL_VALUES.get(raw.strip().lower())
+    if value is None:
+        raise LsfError(f"Invalid {key} value: {raw!r}")
+    return value
 
 
 def _sched_interval(raw: str) -> float:
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError:
         raise LsfError(f"Invalid LSB_SCHED_INTERVAL value: {raw!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise LsfError(f"Invalid LSB_SCHED_INTERVAL value: {raw!r}")
+    return value
 
 
 def _int_setting(conf: Mapping[str, str], key: str, default: int) -> int:

@@ -33,7 +33,7 @@ def test_parse_job_name_range_with_max_running():
 
 @pytest.mark.parametrize(
     "text",
-    ["a[0]", "a[5-1]", "a[]", "a[1-", "a[x]", "a[1,1]", "a[1-3]%x"],
+    ["a[0]", "a[5-1]", "a[]", "a[1-", "a[x]", "a[1,1]", "a[1-3]%x", "a[1-3]\n"],
 )
 def test_parse_job_name_rejects_bad_array_syntax(text):
     with pytest.raises(LsfError) as excinfo:

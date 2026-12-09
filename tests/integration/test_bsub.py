@@ -1,5 +1,8 @@
 """Integration tests for bsub against a real daemon."""
 
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -169,3 +172,26 @@ def test_unit_for_limits_applies_to_job_memory(instance):
     assert job.mem_request_mb == 2048
     assert job.mem_limit_mb == 2048
 
+
+def test_bsub_k_of_a_job_killed_while_pending_exits_126(instance):
+    root, cli = instance
+    # Occupy every slot so the -K job has to stay pending.
+    assert cli("lsfem.cli.bsub", "-n", "4", "sleep", "30").returncode == 0
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "lsfem.cli.bsub", "-K", "sleep", "30"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=os.environ.copy(),
+    )
+    try:
+        assert wait_until(
+            lambda: (job := job_of(root, 2)) is not None and job.status == "PEND"
+        )
+        assert cli("lsfem.cli.bkill", "2").returncode == 0
+        _, stderr = proc.communicate(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert proc.returncode == 126, stderr

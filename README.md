@@ -91,9 +91,6 @@ ignored.
 - Identity output says "LSF emulator" rather than claiming to be LSF.
 - Where LSF's own wording for an edge case is unknown, the emulator picks
   one message and uses it consistently (for example `No job found`).
-- `LSB_ERRORFFILE` is set as documented in this project's plan; the name
-  will be checked against IBM's published variable list in a later
-  milestone.
 
 ## Tests
 

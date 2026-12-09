@@ -54,7 +54,11 @@ def test_running_jobs_are_included_by_default(instance):
     assert cli("lsfem.cli.bsub", "sleep", "5").returncode == 0
     result = cli("lsfem.cli.bhist")
     assert result.returncode == 0
-    assert "RUN" in result.stdout.splitlines()[1]
+    lines = result.stdout.splitlines()
+    assert len(lines) == 3
+    assert lines[2].split()[0] == "1"
+    row = numbers_of(lines[2])
+    assert row["PEND"] + row["RUN"] == row["TOTAL"]
 
 
 def seed_old_job(root: Path, age_hours: float) -> None:
@@ -96,3 +100,11 @@ def test_missing_id_is_reported(instance):
     result = cli("lsfem.cli.bhist", "999")
     assert result.returncode == 1
     assert result.stderr == "Job <999> is not found\n"
+
+
+def test_missing_array_element_is_reported(instance):
+    _, cli = instance
+    assert cli("lsfem.cli.bsub", "-J", "arr[1-2]", "sleep", "0.5").returncode == 0
+    result = cli("lsfem.cli.bhist", "1[5]")
+    assert result.returncode == 1
+    assert result.stderr == "Job <1[5]> is not found\n"

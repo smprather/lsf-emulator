@@ -76,7 +76,7 @@ def job_environment(
             "LSB_OUTPUTFILE": (
                 job.stdout_path if job.stdout_path is not None else job.output_spool
             ),
-            "LSB_ERRORFFILE": (
+            "LSB_ERRORFILE": (
                 job.stderr_path if job.stderr_path is not None else job.error_spool
             ),
         }

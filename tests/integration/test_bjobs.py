@@ -4,7 +4,7 @@ import getpass
 import time
 from pathlib import Path
 
-from lsfem.models import DONE, EXIT
+from lsfem.models import DONE, EXIT, RUN
 from lsfem.store import Store
 
 
@@ -16,6 +16,14 @@ def wait_until(predicate, timeout: float = 10.0):
             return value
         time.sleep(0.05)
     return predicate()
+
+
+def read_job(root: Path, job_id: int):
+    store = Store(root / "work" / "state.db")
+    try:
+        return store.get_job(job_id)
+    finally:
+        store.close()
 
 
 def wait_finished(root: Path, job_id: int):
@@ -107,6 +115,30 @@ def test_missing_id_is_reported(instance):
     result = cli("lsfem.cli.bjobs", "999")
     assert result.returncode == 1
     assert result.stderr == "Job <999> is not found\n"
+
+
+def test_missing_array_element_is_reported(instance):
+    _, cli = instance
+    assert cli("lsfem.cli.bsub", "-J", "arr[1-2]", "sleep", "0.5").returncode == 0
+    found = cli("lsfem.cli.bjobs", "1[2]")
+    assert found.returncode == 0
+    assert "1[2]" in found.stdout
+    result = cli("lsfem.cli.bjobs", "1[5]")
+    assert result.returncode == 1
+    assert result.stderr == "Job <1[5]> is not found\n"
+
+
+def test_p_r_d_filters_union(instance):
+    root, cli = instance
+    assert cli("lsfem.cli.bsub", "sleep", "0.1").returncode == 0
+    assert wait_finished(root, 1) is not None
+    assert cli("lsfem.cli.bsub", "sleep", "5").returncode == 0
+    assert wait_until(lambda: read_job(root, 2).status == RUN) is not None
+
+    result = cli("lsfem.cli.bjobs", "-d", "-r")
+    assert result.returncode == 0, result.stderr
+    assert "DONE" in result.stdout
+    assert "RUN" in result.stdout
 
 
 def test_long_format_shows_details_and_usage(instance):

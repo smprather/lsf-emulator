@@ -100,3 +100,13 @@ def test_parse_job_ids_rejects_garbage():
 def test_runtime_limit_hours_and_minutes():
     assert parse_runtime_limit("90") == 5400  # LSF reads a bare number as minutes
     assert parse_runtime_limit("1:30") == 5400
+
+
+def test_runtime_limit_zero_means_no_limit():
+    assert parse_bsub(["-W", "0", "x"], None).runtime_limit_s is None
+
+
+def test_malformed_bsub_directive_fails_loudly():
+    with pytest.raises(LsfError) as excinfo:
+        parse_bsub([], "#!/bin/sh\n#BSUB -J 'unclosed\necho hi\n")
+    assert excinfo.value.message == "Bad #BSUB directive. Job not submitted."

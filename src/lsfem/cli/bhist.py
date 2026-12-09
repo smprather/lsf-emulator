@@ -10,7 +10,7 @@ from ..client import call
 from ..config import Roots
 from ..errors import LsfError
 from ..output import StateTotals, bhist_table, version_line
-from .common import parse_job_ids, run_main
+from .common import format_job_selector, missing_job_ids, parse_job_ids, run_main
 
 #: bhist looks this many hours back unless LSB_BHIST_HOURS says otherwise.
 DEFAULT_HOURS = 168
@@ -76,6 +76,7 @@ def _bhist(argv: list[str]) -> int:
         user=user,
         since=since,
     )
+    history = result["rows"]
     rows = [
         StateTotals(
             display_id=row["display_id"],
@@ -84,21 +85,20 @@ def _bhist(argv: list[str]) -> int:
             states=row["states"],
             total=row["total"],
         )
-        for row in result["rows"]
+        for row in history
     ]
     if rows:
         print(bhist_table(rows))
-    return _report(rows, opts)
+    return _report(history, opts)
 
 
-def _report(rows: list[StateTotals], opts: BhistOptions) -> int:
+def _report(rows: list[dict], opts: BhistOptions) -> int:
     if not rows and not opts.ids:
         print("No job found")
         return 1
-    found = {int(row.display_id.split("[")[0]) for row in rows}
-    missing = [job_id for job_id, _ in opts.ids if job_id not in found]
-    for job_id in dict.fromkeys(missing):
-        print(f"Job <{job_id}> is not found", file=sys.stderr)
+    missing = missing_job_ids(opts.ids, ((row["id"], row["index"]) for row in rows))
+    for job_id, index in missing:
+        print(f"Job <{format_job_selector(job_id, index)}> is not found", file=sys.stderr)
     return 0 if rows else 1
 
 

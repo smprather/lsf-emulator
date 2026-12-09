@@ -124,3 +124,19 @@ def test_bare_bkill_does_not_kill_everything(instance):
     assert result.returncode == 255
     assert result.stderr == "No job ID specified.\n"
     assert read_job(root, 1).status == RUN
+
+
+def test_bkill_escalates_to_kill_when_term_is_ignored(instance):
+    root, cli = instance
+    assert cli("lsfem.cli.bsub", "trap '' TERM; sleep 30").returncode == 0
+    assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
+
+    started = time.monotonic()
+    assert cli("lsfem.cli.bkill", "1").returncode == 0
+    job = wait_until(
+        lambda: (j := read_job(root, 1)) and j.status == EXIT and j,
+        timeout=8,
+    )
+    assert job is not None
+    assert job.term_signal == signal.SIGKILL
+    assert time.monotonic() - started < 8
