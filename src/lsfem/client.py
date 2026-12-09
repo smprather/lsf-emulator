@@ -43,7 +43,9 @@ def ensure_daemon(roots: Roots, timeout: float = 10.0) -> None:
     """Start mbatchd if needed and wait until it answers requests."""
     if daemon.status(roots).running:
         return
-    daemon.start(roots, wait=False)
+    # Wait for the socket: the starter holds the startup lock until then, so
+    # concurrent clients cannot spawn a second daemon in the gap.
+    daemon.start(roots)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:

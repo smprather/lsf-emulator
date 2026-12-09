@@ -134,3 +134,38 @@ def test_bsub_k_returns_zero_for_a_successful_job(instance):
     _, cli = instance
     result = cli("lsfem.cli.bsub", "-K", "sleep", "0.1")
     assert result.returncode == 0, result.stderr
+
+
+def test_stdout_direct_n_buffers_output_until_the_job_finishes(instance, monkeypatch):
+    root, cli = instance
+    (root / "logs").mkdir()
+    conf = root / "conf" / "lsf.conf"
+    conf.write_text(conf.read_text() + "LSB_STDOUT_DIRECT = N\n")
+    assert cli("lsfem.admin", "daemon", "restart").returncode == 0
+    monkeypatch.chdir(root)
+    result = cli("lsfem.cli.bsub", "-o", "logs/x.out", "sh -c 'echo hi; sleep 2'")
+    assert result.returncode == 0, result.stderr
+
+    final = root / "logs" / "x.out"
+    temporary = root / "work" / "jobs" / "1.0" / "stdout.tmp"
+    assert wait_until(lambda: temporary.exists() and temporary.read_text() == "hi\n")
+    # Buffered: the requested file is only written when the job finishes.
+    assert not final.exists() or final.read_text() == ""
+    assert wait_finished(root, 1) is not None
+    assert final.read_text() == "hi\n"
+    assert not temporary.exists()
+
+
+def test_unit_for_limits_applies_to_job_memory(instance):
+    root, cli = instance
+    conf = root / "conf" / "lsf.conf"
+    conf.write_text(conf.read_text() + "LSF_UNIT_FOR_LIMITS = GB\n")
+    assert cli("lsfem.admin", "daemon", "restart").returncode == 0
+    result = cli(
+        "lsfem.cli.bsub", "-R", "rusage[mem=2]", "-M", "2", "sleep", "0.1"
+    )
+    assert result.returncode == 0, result.stderr
+    job = job_of(root, 1)
+    assert job.mem_request_mb == 2048
+    assert job.mem_limit_mb == 2048
+

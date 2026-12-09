@@ -71,6 +71,10 @@ def main(argv: list[str] | None = None) -> int:
 
 def _bkill(argv: list[str]) -> int:
     opts = parse_bkill(argv)
+    # A bare bkill must not select everything; filter-only forms (-J, -q)
+    # still act on every job they match.
+    if not opts.ids and opts.name is None and opts.queue is None:
+        raise LsfError("No job ID specified.")
     if opts.user == "all":
         user = None
     elif opts.user is not None:

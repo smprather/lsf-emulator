@@ -11,6 +11,7 @@ import fcntl
 import grp
 import logging
 import os
+import shutil
 import signal
 import socket
 import socketserver
@@ -21,9 +22,20 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import executor
-from .config import Roots, Settings, load_settings, write_default_config
+from .config import Roots, Settings, load_settings, memory_to_mb, write_default_config
 from .errors import LsfError
-from .models import DONE, EXIT, FINISHED, PEND, PSUSP, RUN, SSUSP, USUSP, Job
+from .models import (
+    DONE,
+    EXIT,
+    FINISHED,
+    PEND,
+    PSUSP,
+    RUN,
+    SSUSP,
+    UNKWN,
+    USUSP,
+    Job,
+)
 from .patterns import substitute
 from .protocol import decode, encode, response_error, response_ok
 from .scheduler import capacity, choose, pending_reason
@@ -114,6 +126,13 @@ def serve(roots: Roots) -> None:
         settings = load_settings(roots)
         store = Store(roots.state_db)
         try:
+            # Jobs still recorded as running after a crash lost their daemon:
+            # LSF marks them unknown, and only bkill/reset clears them.
+            now = time.time()
+            for job in store.list_jobs(statuses=(RUN, USUSP, SSUSP)):
+                store.set_status(
+                    job.id, job.index, UNKWN, now=now, reason="Daemon restarted"
+                )
             Daemon(roots, settings, store).serve_forever()
         finally:
             store.close()
@@ -214,6 +233,9 @@ class Daemon:
             self.store.add_array(
                 job_id, name, tuple(indices), args.get("max_running", 0), now
             )
+        # Memory options are expressed in LSF_UNIT_FOR_LIMITS, stored in MB.
+        unit = self.settings.unit_for_limits
+        mem_limit = args.get("mem_limit_mb")
         env = args.get("env") or {}
         env_text = "\0".join(f"{key}={value}" for key, value in env.items())
         for index in elements:
@@ -236,8 +258,12 @@ class Daemon:
                     exit_code=None,
                     term_signal=None,
                     slots=args.get("slots", 1),
-                    mem_request_mb=args.get("mem_request_mb", 0),
-                    mem_limit_mb=args.get("mem_limit_mb"),
+                    mem_request_mb=memory_to_mb(
+                        args.get("mem_request_mb", 0), unit
+                    ),
+                    mem_limit_mb=(
+                        memory_to_mb(mem_limit, unit) if mem_limit is not None else None
+                    ),
                     runtime_limit_s=args.get("runtime_limit_s"),
                     command=command,
                     cwd=cwd,
@@ -331,7 +357,7 @@ class Daemon:
         elif args.get("running_only"):
             statuses = (RUN, USUSP, SSUSP)
         else:
-            statuses = (PEND, PSUSP, RUN, USUSP, SSUSP)
+            statuses = (PEND, PSUSP, RUN, USUSP, SSUSP, UNKWN)
         jobs = self.store.list_jobs(
             ids=ids, user=args.get("user"), name=args.get("name"), statuses=statuses
         )
@@ -341,7 +367,8 @@ class Daemon:
         now = time.time()
         for job in jobs:
             matched.append(job.display_id())
-            if job.status in (PEND, PSUSP):
+            if job.status in (PEND, PSUSP, UNKWN):
+                # UNKWN has no trustworthy process group left to signal.
                 self.store.set_status(
                     job.id, job.index, EXIT, now=now, reason="TERM_ADMIN"
                 )
@@ -454,6 +481,17 @@ class Daemon:
         stdout_path = self._job_path(job, job.stdout_path) or job_dir / "stdout"
         stderr_path = self._job_path(job, job.stderr_path) or job_dir / "stderr"
         stdin_path = self._job_path(job, job.stdin_path) or Path(os.devnull)
+        # With LSB_STDOUT_DIRECT=N the process writes to spool files that are
+        # copied to the requested paths when it finishes.
+        spawn_stdout, spawn_stderr = stdout_path, stderr_path
+        copies: list[tuple[Path, Path]] = []
+        if not self.settings.stdout_direct:
+            if job.stdout_path is not None:
+                spawn_stdout = job_dir / "stdout.tmp"
+                copies.append((spawn_stdout, stdout_path))
+            if job.stderr_path is not None:
+                spawn_stderr = job_dir / "stderr.tmp"
+                copies.append((spawn_stderr, stderr_path))
         script_path = job_dir / "job.sh"
         script_path.write_text(
             executor.build_script(job.command, job.cwd, job.mem_limit_mb)
@@ -480,15 +518,15 @@ class Daemon:
             script_path,
             env,
             stdin_path=stdin_path,
-            stdout_path=stdout_path,
-            stderr_path=stderr_path,
+            stdout_path=spawn_stdout,
+            stderr_path=spawn_stderr,
         )
         self.store.set_status(
             job.id, job.index, RUN, now=now, pgid=spawned.pgid, exec_host=hostname
         )
         monitor = threading.Thread(
             target=self._monitor,
-            args=(resolved, spawned.pid),
+            args=(resolved, spawned.pid, copies),
             name=f"lsfem-monitor-{job.id}.{job.index}",
             daemon=True,
         )
@@ -524,9 +562,18 @@ class Daemon:
             )
         )
 
-    def _monitor(self, job: Job, pid: int) -> None:
+    def _monitor(
+        self, job: Job, pid: int, copies: list[tuple[Path, Path]]
+    ) -> None:
         result = executor.wait(pid)
         now = time.time()
+        for source, target in copies:
+            try:
+                shutil.copyfile(source, target)
+            except OSError:
+                logging.exception("failed to copy %s to %s", source, target)
+            else:
+                source.unlink(missing_ok=True)
         key = (job.id, job.index)
         with self._lock:
             reason = self._signalled.pop(key, "")
@@ -549,6 +596,9 @@ class Daemon:
             f"cpu={result.cpu_s:.2f}s maxrss={result.maxrss_kb}KB",
         )
         self.notify()
+        with self._lock:
+            with contextlib.suppress(ValueError):
+                self._monitors.remove(threading.current_thread())
 
     @staticmethod
     def _signal_reason(result: executor.JobExit) -> str:
@@ -624,6 +674,8 @@ class _Server(socketserver.ThreadingUnixStreamServer):
     def __init__(self, path: Path, daemon: Daemon) -> None:
         self.daemon = daemon
         super().__init__(str(path), _RequestHandler)
+        # The socket is the only way in; keep it private to the owner.
+        os.chmod(path, 0o600)
 
 
 class _RequestHandler(socketserver.StreamRequestHandler):

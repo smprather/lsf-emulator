@@ -33,9 +33,10 @@ class Roots:
         return cls(root=root, conf=conf, work=root / "work", log=root / "log")
 
     def ensure(self) -> None:
-        """Create the conf, work and log directories if they are missing."""
-        for directory in (self.conf, self.work, self.log):
+        """Create the instance directories, private to the owner (mode 0700)."""
+        for directory in (self.root, self.conf, self.work, self.log):
             directory.mkdir(parents=True, exist_ok=True)
+            os.chmod(directory, 0o700)
 
     def socket_path(self) -> Path:
         """The daemon socket, falling back to /tmp when the path is too long."""

@@ -113,3 +113,14 @@ def test_missing_id_is_reported(instance):
     result = cli("lsfem.cli.bkill", "999")
     assert result.returncode == 1
     assert result.stderr == "Job <999> is not found\n"
+
+
+def test_bare_bkill_does_not_kill_everything(instance):
+    root, cli = instance
+    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
+    assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
+
+    result = cli("lsfem.cli.bkill")
+    assert result.returncode == 255
+    assert result.stderr == "No job ID specified.\n"
+    assert read_job(root, 1).status == RUN
