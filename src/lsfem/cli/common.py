@@ -9,12 +9,62 @@ from ..client import call
 from ..config import Roots
 from ..errors import LsfError
 from ..output import HostRow, QueueRow, UserRow
+from .helptext import COMMAND_HELP, HELP_STOP_AT_POSITIONAL, HELP_VALUE_OPTIONS
+
+#: The help spellings IBM documents for LSF commands: ``-h[elp]``. The
+#: double-dash form is not documented for LSF commands and stays unsupported.
+_HELP_TOKENS = ("-h", "-help")
+
+
+def print_help_if_requested(
+    argv: list[str],
+    text: str,
+    *,
+    value_options: frozenset[str] = frozenset(),
+    stop_at_positional: bool = False,
+) -> bool:
+    """Print ``text`` to stderr when ``argv`` asks for help, LSF-style.
+
+    LSF displays help on standard error. The scan skips option values and,
+    for commands such as bsub whose first positional token starts the job
+    command, stops there: a ``-h`` after the command belongs to the job.
+    Anything after the help token (``all``, a category, an option name in
+    real LSF) is ignored; this emulator has the one subset text.
+    """
+    pos = 0
+    while pos < len(argv):
+        token = argv[pos]
+        if token in _HELP_TOKENS:
+            print(text, file=sys.stderr, end="" if text.endswith("\n") else "\n")
+            return True
+        if token == "--":
+            return False
+        if token in value_options:
+            pos += 2
+            continue
+        if not token.startswith("-") or token == "-":
+            if stop_at_positional:
+                return False
+        pos += 1
+    return False
 
 
 def run_main(fn: Callable[[list[str]], int]) -> int:
     """Run ``fn`` on the process arguments, reporting LSF errors as LSF does."""
+    argv = sys.argv[1:]
     try:
-        return fn(sys.argv[1:])
+        # Every LSF-like command shares this entry point, and its function
+        # name (_bjobs, _bsub, ...) is the command name. Help is answered
+        # here, before the command can touch stdin or the daemon.
+        name = fn.__name__.lstrip("_")
+        if name in COMMAND_HELP and print_help_if_requested(
+            argv,
+            COMMAND_HELP[name],
+            value_options=HELP_VALUE_OPTIONS.get(name, frozenset()),
+            stop_at_positional=name in HELP_STOP_AT_POSITIONAL,
+        ):
+            return 0
+        return fn(argv)
     except LsfError as exc:
         print(exc.message, file=sys.stderr)
         return exc.exit_code
