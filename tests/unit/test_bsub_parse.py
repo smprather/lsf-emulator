@@ -58,6 +58,12 @@ def test_long_memory_suffixes_are_parsed():
     assert (opts.mem_limit_mb, opts.mem_limit_unit) == (512, "MB")
 
 
+def test_memory_suffixes_are_case_insensitive():
+    opts = parse_bsub(["-R", "rusage[mem=512m]", "-M", "1gb", "x"], None)
+    assert (opts.mem_request_mb, opts.mem_request_unit) == (512, "MB")
+    assert (opts.mem_limit_mb, opts.mem_limit_unit) == (1, "GB")
+
+
 def test_bad_memory_suffix_fails_loudly():
     with pytest.raises(LsfError, match="Invalid resource requirement"):
         parse_bsub(["-R", "rusage[mem=512MBx]", "x"], None)
