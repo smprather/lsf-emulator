@@ -120,14 +120,16 @@ def parse_lsf_conf(text: str) -> dict[str, str]:
     return values
 
 
-def memory_to_mb(value: int, unit: str) -> int:
-    """Convert a memory amount in an LSF unit into megabytes."""
-    unit = unit.strip().upper()
-    if unit == "KB":
-        return value // 1024
-    if unit == "GB":
-        return value * 1024
-    return value
+def memory_to_mb(value: int | float, unit: str) -> int:
+    """Convert a memory amount in an LSF unit into whole megabytes.
+
+    LSF accepts KB/K through ZB/Z for memory requirements and limits and
+    rounds converted values up, so a fractional result rounds up too.
+    """
+    factor = _UNIT_KB.get(unit.strip().upper())
+    if factor is None:
+        raise LsfError(f"Invalid memory unit <{unit}>.")
+    return math.ceil(value * factor / 1024)
 
 
 def load_settings(roots: Roots) -> Settings:
@@ -187,7 +189,18 @@ def write_default_config(roots: Roots) -> None:
         path.write_text(_DEFAULT_CONFIG)
 
 
-_MEMORY_UNITS = frozenset(("KB", "MB", "GB"))
+#: Kilobytes per memory unit, as LSF accepts them.
+_UNIT_KB = {
+    "KB": 1,
+    "MB": 1024,
+    "GB": 1024**2,
+    "TB": 1024**3,
+    "PB": 1024**4,
+    "EB": 1024**5,
+    "ZB": 1024**6,
+}
+
+_MEMORY_UNITS = frozenset(_UNIT_KB)
 
 _BOOL_VALUES = {
     "y": True,

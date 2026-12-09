@@ -43,6 +43,26 @@ def test_every_option_is_captured():
 def test_resource_requirement_reads_rusage_memory():
     opts = parse_bsub(["-R", "span[hosts=1] rusage[mem=512]", "x"], None)
     assert opts.mem_request_mb == 512
+    assert opts.mem_request_unit is None
+
+
+def test_memory_suffixes_are_parsed():
+    opts = parse_bsub(["-R", "rusage[mem=512M]", "-M", "1G", "x"], None)
+    assert (opts.mem_request_mb, opts.mem_request_unit) == (512, "MB")
+    assert (opts.mem_limit_mb, opts.mem_limit_unit) == (1, "GB")
+
+
+def test_long_memory_suffixes_are_parsed():
+    opts = parse_bsub(["-R", "rusage[mem=10GB]", "-M", "512MB", "x"], None)
+    assert (opts.mem_request_mb, opts.mem_request_unit) == (10, "GB")
+    assert (opts.mem_limit_mb, opts.mem_limit_unit) == (512, "MB")
+
+
+def test_bad_memory_suffix_fails_loudly():
+    with pytest.raises(LsfError, match="Invalid resource requirement"):
+        parse_bsub(["-R", "rusage[mem=512MBx]", "x"], None)
+    with pytest.raises(LsfError, match="Invalid value"):
+        parse_bsub(["-M", "1Gx", "x"], None)
 
 
 def test_unsupported_resource_requirement_fails_loudly():

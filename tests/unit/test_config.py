@@ -87,7 +87,14 @@ def test_parse_lsf_conf_ignores_comments_and_blank_lines():
 
 @pytest.mark.parametrize(
     ("value", "unit", "expected"),
-    [(2048, "MB", 2048), (2, "GB", 2048), (1048576, "KB", 1024)],
+    [
+        (2048, "MB", 2048),
+        (2, "GB", 2048),
+        (1048576, "KB", 1024),
+        (1, "TB", 1024 * 1024),
+        (1, "KB", 1),  # rounded up, as LSF rounds converted values up
+        (0.5, "GB", 512),
+    ],
 )
 def test_memory_to_mb(value, unit, expected):
     assert memory_to_mb(value, unit) == expected
@@ -217,7 +224,7 @@ def test_load_settings_rejects_a_non_finite_or_non_positive_interval(
 
 
 def test_load_settings_rejects_an_unknown_memory_unit(tmp_path):
-    roots = write_conf(tmp_path, "LSF_UNIT_FOR_LIMITS = TB\n")
+    roots = write_conf(tmp_path, "LSF_UNIT_FOR_LIMITS = XB\n")
     with pytest.raises(LsfError, match="LSF_UNIT_FOR_LIMITS"):
         load_settings(roots)
 

@@ -241,8 +241,7 @@ class Daemon:
             self.store.add_array(
                 job_id, name, tuple(indices), args.get("max_running", 0), now
             )
-        # Memory options are expressed in LSF_UNIT_FOR_LIMITS, stored in MB.
-        unit = self.settings.unit_for_limits
+        # The bsub client resolves memory values to MB before submitting.
         mem_limit = args.get("mem_limit_mb")
         env = args.get("env") or {}
         env_text = "\0".join(f"{key}={value}" for key, value in env.items())
@@ -266,12 +265,8 @@ class Daemon:
                     exit_code=None,
                     term_signal=None,
                     slots=args.get("slots", 1),
-                    mem_request_mb=memory_to_mb(
-                        args.get("mem_request_mb", 0), unit
-                    ),
-                    mem_limit_mb=(
-                        memory_to_mb(mem_limit, unit) if mem_limit is not None else None
-                    ),
+                    mem_request_mb=args.get("mem_request_mb", 0),
+                    mem_limit_mb=mem_limit,
                     runtime_limit_s=args.get("runtime_limit_s"),
                     command=command,
                     cwd=cwd,

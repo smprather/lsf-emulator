@@ -126,6 +126,17 @@ def test_bsub_memory_limit_is_applied(instance):
     assert "65536" in (root / "work" / "jobs" / "1.0" / "stdout").read_text()
 
 
+def test_bsub_memory_suffixes_convert_to_mb(instance):
+    root, cli = instance
+    result = cli(
+        "lsfem.cli.bsub", "-R", "rusage[mem=512M]", "-M", "1G", "sleep", "0.1"
+    )
+    assert result.returncode == 0, result.stderr
+    job = job_of(root, 1)
+    assert job.mem_request_mb == 512
+    assert job.mem_limit_mb == 1024
+
+
 def test_bsub_k_waits_and_returns_the_job_exit_code(instance):
     _, cli = instance
     result = cli("lsfem.cli.bsub", "-K", "sh -c 'exit 7'")

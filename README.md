@@ -55,7 +55,7 @@ $LSFEM_ROOT/                 default ~/.lsfem
 
 | Command | Supported |
 |---------|-----------|
-| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (`rusage[mem=N]`, `span[hosts=1]`), `-M`, `-W`, `-o`, `-e`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives |
+| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (`rusage[mem=N]` with optional `K/M/G/T/P/E/Z` units, `span[hosts=1]`), `-M` (same memory units), `-W`, `-o`, `-e`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives |
 | `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
 | `bhist` | job IDs, `-a`, `-u`, `-V`; window from `LSB_BHIST_HOURS` (default one week) |
 | `bkill` | job IDs (including `0` for all your jobs), `-J`, `-q`, `-u`, `-p`, `-r`, `-s` |
