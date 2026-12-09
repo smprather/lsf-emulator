@@ -9,12 +9,13 @@ from pathlib import Path
 from ..client import call
 from ..config import Roots
 from ..errors import LsfError
-from ..models import DONE, EXIT, PEND, PSUSP, RUN, SSUSP, USUSP, job_from_dict
+from ..models import DONE, EXIT, PEND, PSUSP, RUN, SSUSP, UNKWN, USUSP, job_from_dict
 from ..output import bjobs_long, bjobs_table, version_line
 from .common import format_job_selector, missing_job_ids, parse_job_ids, run_main
 
-#: The states bare bjobs shows: LSF's "pending, running and suspended".
-_ACTIVE = (PEND, PSUSP, RUN, USUSP, SSUSP)
+#: The states bare bjobs shows: LSF's "pending, running and suspended"
+#: (an UNKWN job from a daemon crash is shown too, so it can be cleaned up).
+_ACTIVE = (PEND, PSUSP, RUN, USUSP, SSUSP, UNKWN)
 
 
 @dataclass(frozen=True)

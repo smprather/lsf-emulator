@@ -82,9 +82,10 @@ ignored.
   is rejected.
 - CPU slots are accounted, not partitioned; memory requests are accounted,
   and `-M` is enforced with `ulimit -v`.
-- Output is written directly to `-o`/`-e` files (as with
-  `LSB_STDOUT_DIRECT=Y`); without them, output goes to the job spool
-  directory, not to mail.
+- Output is written directly to `-o`/`-e` files by default
+  (`LSB_STDOUT_DIRECT=Y`); with `N` it is buffered and copied when the job
+  finishes. Without `-o`/`-e`, output goes to the job spool directory, not
+  to mail.
 - `-W` is accepted and enforced, but only whole minutes (LSF's
   `[hour:]minute`).
 - No email, fairshare, preemption, MultiCluster, or application profiles.
