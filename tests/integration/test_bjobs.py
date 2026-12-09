@@ -162,3 +162,14 @@ def test_long_format_of_a_pending_job_shows_why(instance):
     assert result.returncode == 0, result.stderr
     assert "PENDING REASON" in result.stdout
     assert "The job was not dispatched for reason: Not enough job slots." in result.stdout
+
+
+def test_long_format_reports_the_requested_processors(instance):
+    root, cli = instance
+    assert cli("lsfem.cli.bsub", "-n", "4", "sleep", "30").returncode == 0
+    assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
+
+    result = cli("lsfem.cli.bjobs", "-l", "1")
+    assert result.returncode == 0, result.stderr
+    assert "4 Processors Requested;" in result.stdout
+    assert "Started on 4 Hosts/Processors <4*" in result.stdout

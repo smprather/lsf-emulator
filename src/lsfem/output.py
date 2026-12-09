@@ -167,16 +167,24 @@ def _long_entry(job: Job, *, host: str, home: str) -> str:
         f"Job <{job.display_id()}>, User <{job.user}>, Project <{job.project}>,"
         f" Status <{job.status}>, Queue <{job.queue}>, Command <{job.command}>"
     ]
+    # LSF names the processor count only above one slot: "4 Processors
+    # Requested" at submit and "Started on 4 Hosts/Processors <4*host>".
+    processors = f", {job.slots} Processors Requested" if job.slots > 1 else ""
     lines.append(
         f"{_LONG_INDENT}{format_full_time(job.submit_time)}:"
-        f" Submitted from host <{host}>, CWD <{job.cwd}>;"
+        f" Submitted from host <{host}>, CWD <{job.cwd}>{processors};"
     )
     if job.dependencies:
         lines.append(f"{_LONG_INDENT}Dependency <{job.dependencies}>;")
     if job.start_time is not None:
+        exec_host = job.exec_host or host
+        if job.slots > 1:
+            started_on = f"{job.slots} Hosts/Processors <{job.slots}*{exec_host}>"
+        else:
+            started_on = f"<{exec_host}>"
         lines.append(
             f"{_LONG_INDENT}{format_full_time(job.start_time)}:"
-            f" Started on <{job.exec_host or host}>, Execution Home <{home}>,"
+            f" Started on {started_on}, Execution Home <{home}>,"
             f" Execution CWD <{job.cwd}>;"
         )
     if job.status in FINISHED and job.end_time is not None:

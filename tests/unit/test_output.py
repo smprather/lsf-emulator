@@ -114,6 +114,16 @@ def test_long_format_for_a_finished_job():
     )
 
 
+def test_long_format_names_the_processor_count_above_one_slot():
+    job = make_job(
+        status=RUN, slots=4, cwd="/tmp/x",
+        submit_time=FIXED_TIME, start_time=FIXED_TIME + 1, exec_host="h",
+    )
+    block = bjobs_long([job], host="h", home="/home/me")
+    assert "CWD </tmp/x>, 4 Processors Requested;" in block
+    assert "Started on 4 Hosts/Processors <4*h>, Execution Home" in block
+
+
 def test_long_format_for_a_pending_job_shows_the_reason():
     job = make_job(status=PEND, reason="Not enough job slots", exec_host=None)
     block = bjobs_long([job], host="h", home="/home/me")
