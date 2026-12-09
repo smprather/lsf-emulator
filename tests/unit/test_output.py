@@ -91,7 +91,7 @@ def test_wide_mode_keeps_long_names():
 
 
 def test_version_line_names_the_emulator():
-    assert version_line("bjobs") == "bjobs 0.1.0 (LSF emulator)"
+    assert version_line("bjobs") == "bjobs 0.2.0 (LSF emulator)"
 
 
 def test_long_format_for_a_finished_job():

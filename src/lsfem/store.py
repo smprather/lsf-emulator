@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     reason TEXT NOT NULL,
     cpu_s REAL,
     maxrss_kb INTEGER,
+    dependencies TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (id, idx)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -108,6 +109,7 @@ _JOB_FIELDS = (
     "reason",
     "cpu_s",
     "maxrss_kb",
+    "dependencies",
 )
 _SELECT_JOB = f"SELECT {', '.join(_JOB_FIELDS)} FROM jobs"
 _INSERT_JOB = (
@@ -165,6 +167,7 @@ def _job_values(job: Job) -> tuple:
         job.reason,
         job.cpu_s,
         job.maxrss_kb,
+        job.dependencies,
     )
 
 
@@ -197,7 +200,11 @@ class Store:
                 row["name"]
                 for row in self._conn.execute("PRAGMA table_info(jobs)")
             }
-            for column, decl in (("cpu_s", "REAL"), ("maxrss_kb", "INTEGER")):
+            for column, decl in (
+                ("cpu_s", "REAL"),
+                ("maxrss_kb", "INTEGER"),
+                ("dependencies", "TEXT NOT NULL DEFAULT ''"),
+            ):
                 if column not in columns:
                     self._conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
             self._conn.execute(
@@ -379,6 +386,44 @@ class Store:
     ) -> None:
         with self._lock, self._conn:
             self._insert_event(job_id, index, now, kind, reason)
+
+    def list_events(self, job_id: int, index: int) -> list[dict]:
+        """Every recorded event for one element, oldest first (bhist -l)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT time, kind, reason FROM events WHERE job_id = ? AND idx = ?"
+                " ORDER BY time, seq",
+                (job_id, index),
+            ).fetchall()
+        return [
+            {"time": row["time"], "kind": row["kind"], "reason": row["reason"]}
+            for row in rows
+        ]
+
+    #: Columns bmod may change on a pending job.
+    MODIFIABLE = frozenset(
+        (
+            "name", "queue", "slots", "mem_request_mb", "mem_limit_mb",
+            "runtime_limit_s", "stdout_path", "stderr_path", "stdin_path",
+            "project", "priority", "dependencies",
+        )
+    )
+
+    def update_fields(
+        self, job_id: int, index: int, fields: dict[str, object]
+    ) -> None:
+        """Set the given modifiable columns on one job element (bmod)."""
+        unknown = set(fields) - self.MODIFIABLE
+        if unknown:
+            raise LsfError(f"Cannot modify field(s): {', '.join(sorted(unknown))}")
+        if not fields:
+            return
+        assignments = ", ".join(f"{column} = ?" for column in fields)
+        with self._lock, self._conn:
+            self._conn.execute(
+                f"UPDATE jobs SET {assignments} WHERE id = ? AND idx = ?",
+                (*fields.values(), job_id, index),
+            )
 
     def state_durations(self, job_id: int, index: int, now: float) -> dict[str, float]:
         with self._lock:

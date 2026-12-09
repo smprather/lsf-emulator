@@ -10,7 +10,7 @@ from ..client import call
 from ..config import Roots
 from ..errors import LsfError
 from ..models import DONE, EXIT, PEND, PSUSP, RUN, SSUSP, UNKWN, USUSP, job_from_dict
-from ..output import bjobs_long, bjobs_table, version_line
+from ..output import bjobs_custom, bjobs_json, bjobs_long, bjobs_table, version_line
 from .common import format_job_selector, missing_job_ids, parse_job_ids, run_main
 
 #: The states bare bjobs shows: LSF's "pending, running and suspended"
@@ -29,6 +29,8 @@ class BjobsOptions:
     done: bool
     wide: bool
     long: bool
+    fields: tuple[str, ...] | None = None
+    json: bool = False
 
 
 def parse_bjobs(argv: list[str]) -> BjobsOptions:
@@ -36,18 +38,23 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
     all_users = False
     user = None
     name = None
-    pending = running = done = wide = long = False
+    fields: tuple[str, ...] | None = None
+    pending = running = done = wide = long = as_json = False
     position = 0
     while position < len(argv):
         token = argv[position]
-        if token in ("-u", "-J"):
+        if token in ("-u", "-J", "-o"):
             if position + 1 >= len(argv):
                 raise LsfError(f"Option <{token}> requires an argument.")
             value = argv[position + 1]
             if token == "-u":
                 user = value
-            else:
+            elif token == "-J":
                 name = value
+            else:
+                fields = tuple(
+                    part for part in value.replace(",", " ").split() if part
+                )
             position += 2
             continue
         if token == "-a":
@@ -62,11 +69,17 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
             wide = True
         elif token == "-l":
             long = True
+        elif token == "-json":
+            as_json = True
         elif token.startswith("-"):
             raise LsfError(f"Option <{token}> is not supported.")
         else:
             ids.append(token)
         position += 1
+    if as_json and fields is not None:
+        raise LsfError("Options -o and -json cannot be combined.")
+    if (as_json or fields is not None) and long:
+        raise LsfError("Option -l cannot be combined with -o or -json.")
     return BjobsOptions(
         ids=parse_job_ids(ids),
         all_users=all_users,
@@ -77,6 +90,8 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
         done=done,
         wide=wide,
         long=long,
+        fields=fields,
+        json=as_json,
     )
 
 
@@ -118,8 +133,23 @@ def _bjobs(argv: list[str]) -> int:
         statuses=statuses,
     )
     jobs = [job_from_dict(job) for job in result["jobs"]]
+    if opts.json and not jobs:
+        # Machine output stays machine-readable even when nothing matched.
+        print("[]")
+        for job_id, index in missing_job_ids(
+            opts.ids, ((job.id, job.index) for job in jobs)
+        ):
+            print(
+                f"Job <{format_job_selector(job_id, index)}> is not found",
+                file=sys.stderr,
+            )
+        return 1
     if jobs:
-        if opts.long:
+        if opts.json:
+            print(bjobs_json(jobs))
+        elif opts.fields is not None:
+            print(bjobs_custom(jobs, list(opts.fields), host=socket.gethostname()))
+        elif opts.long:
             print(bjobs_long(jobs, host=socket.gethostname(), home=str(Path.home())))
         else:
             print(bjobs_table(jobs, host=socket.gethostname(), wide=opts.wide))

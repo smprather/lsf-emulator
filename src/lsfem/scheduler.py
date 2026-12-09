@@ -4,11 +4,13 @@ Nothing here touches the clock, the store or the filesystem; the daemon feeds
 it snapshots of jobs and configuration and acts on the result.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .config import HostConfig, QueueConfig
-from .models import RUN, SSUSP, USUSP, Job
+from .errors import LsfError
+from .models import DONE, FINISHED, RUN, SSUSP, USUSP, Job
 
 # A job in any of these states still holds its slots and memory: LSF keeps a
 # suspended job's resources until it finishes or is killed.
@@ -81,13 +83,20 @@ def pending_reason(
     queues: dict[str, QueueConfig],
     *,
     array_max_running: Mapping[int, int] | None = None,
+    jobs_by_id: Mapping[int, list[Job]] | None = None,
 ) -> str:
     """Why ``job`` cannot start now, or ``""`` when it can dispatch.
 
     ``array_max_running`` maps array ids to their ``%M`` cap. A job does not
     carry its array's cap, so the daemon reads it from the store and passes it
-    in; arrays absent from the mapping are uncapped.
+    in; arrays absent from the mapping are uncapped. ``jobs_by_id`` groups
+    every known job by submission id so ``-w`` dependency expressions can be
+    evaluated; a job with dependencies and no map is never held back here,
+    because only the daemon owns the full picture.
     """
+    if job.dependencies and jobs_by_id is not None:
+        if not dependencies_satisfied(job.dependencies, jobs_by_id):
+            return "Dependency condition not satisfied"
     if job.slots > cap.free_slots:
         return "Not enough job slots"
     if job.mem_request_mb > cap.free_memory_mb:
@@ -112,6 +121,7 @@ def choose(
     queues: dict[str, QueueConfig],
     *,
     array_max_running: Mapping[int, int] | None = None,
+    jobs_by_id: Mapping[int, list[Job]] | None = None,
 ) -> list[Job]:
     """The jobs to start now, in dispatch order.
 
@@ -132,7 +142,10 @@ def choose(
             jobs_by_user=jobs_by_user,
             elements_by_array=elements_by_array,
         )
-        if pending_reason(job, current, queues, array_max_running=array_max_running):
+        if pending_reason(
+            job, current, queues,
+            array_max_running=array_max_running, jobs_by_id=jobs_by_id,
+        ):
             continue
         chosen.append(job)
         free_slots -= job.slots
@@ -142,3 +155,183 @@ def choose(
         if job.array_id is not None:
             elements_by_array[job.array_id] = elements_by_array.get(job.array_id, 0) + 1
     return chosen
+
+
+# -- Dependency expressions (bsub -w) -------------------------------------
+#
+# Grammar: expr := or_expr; or := and ("||" and)*; and := unary ("&&" unary)*;
+# unary := "!" unary | "(" expr ")" | condition;
+# condition := ("done" | "ended" | "exit") "(" jobspec ("," integer)? ")".
+# A jobspec is a numeric job id, optionally with an array index spec such as
+# ``123[2]`` or ``123[1-3]``. A condition holds when it holds for every
+# matched element; ``done`` means exit code 0, ``ended`` means finished either
+# way, and ``exit(id, N)`` means finished with exit code N.
+
+_TOKEN_RE = re.compile(
+    r"\s*(?:(?P<op>\|\||&&|[!(),])|(?P<name>[A-Za-z_]+)"
+    r"|(?P<spec>\d+(?:\[[0-9,\-]+\])?)|(?P<int>\d+))"
+)
+_CONDITIONS = ("done", "ended", "exit")
+
+
+class _DependencyParser:
+    """Recursive-descent parser/evaluator for one dependency expression."""
+
+    def __init__(self, expr: str, jobs_by_id: Mapping[int, list[Job]] | None):
+        self._expr = expr
+        self._jobs_by_id = jobs_by_id
+        self._tokens = self._tokenize(expr)
+        self._pos = 0
+        self.selectors: list[tuple[int, int | None]] = []
+
+    @staticmethod
+    def _tokenize(expr: str) -> list[tuple[str, str]]:
+        tokens: list[tuple[str, str]] = []
+        pos = 0
+        while pos < len(expr):
+            if expr[pos].isspace():
+                pos += 1
+                continue
+            match = _TOKEN_RE.match(expr, pos)
+            if match is None:
+                raise LsfError(f"Invalid dependency <{expr}>.")
+            kind = match.lastgroup or ""
+            tokens.append((kind, match.group(kind)))
+            pos = match.end()
+        tokens.append(("end", ""))
+        return tokens
+
+    def parse(self) -> bool:
+        """Evaluate the whole expression, recording every jobspec seen."""
+        satisfied = self._parse_or()
+        if self._peek()[0] != "end":
+            raise LsfError(f"Invalid dependency <{self._expr}>.")
+        return satisfied
+
+    def _peek(self) -> tuple[str, str]:
+        return self._tokens[self._pos]
+
+    def _next(self) -> tuple[str, str]:
+        token = self._tokens[self._pos]
+        self._pos += 1
+        return token
+
+    def _expect_op(self, text: str) -> None:
+        if self._next() != ("op", text):
+            raise LsfError(f"Invalid dependency <{self._expr}>.")
+
+    def _parse_or(self) -> bool:
+        satisfied = self._parse_and()
+        while self._peek() == ("op", "||"):
+            self._next()
+            satisfied = self._parse_and() or satisfied
+        return satisfied
+
+    def _parse_and(self) -> bool:
+        satisfied = self._parse_unary()
+        while self._peek() == ("op", "&&"):
+            self._next()
+            satisfied = self._parse_unary() and satisfied
+        return satisfied
+
+    def _parse_unary(self) -> bool:
+        if self._peek() == ("op", "!"):
+            self._next()
+            return not self._parse_unary()
+        if self._peek() == ("op", "("):
+            self._next()
+            satisfied = self._parse_or()
+            self._expect_op(")")
+            return satisfied
+        return self._parse_condition()
+
+    def _parse_condition(self) -> bool:
+        kind, name = self._next()
+        name = name.lower()
+        if kind != "name" or name not in _CONDITIONS:
+            raise LsfError(f"Invalid dependency <{self._expr}>.")
+        self._expect_op("(")
+        spec_kind, spec = self._next()
+        if spec_kind != "spec":
+            raise LsfError(f"Invalid dependency <{self._expr}>.")
+        selectors = _expand_spec(spec, self._expr)
+        self.selectors.extend(selectors)
+        exit_code: int | None = None
+        if self._peek() == ("op", ","):
+            self._next()
+            int_kind, int_text = self._next()
+            # A bare number tokenizes as a jobspec, so both kinds are integers
+            # here as long as it carries no array bracket.
+            if int_kind not in ("int", "spec") or "[" in int_text:
+                raise LsfError(f"Invalid dependency <{self._expr}>.")
+            exit_code = int(int_text)
+        self._expect_op(")")
+        if name == "exit" and exit_code is None:
+            raise LsfError(f"Invalid dependency <{self._expr}>.")
+        if name != "exit" and exit_code is not None:
+            raise LsfError(f"Invalid dependency <{self._expr}>.")
+        return self._evaluate(name, selectors, exit_code)
+
+    def _evaluate(
+        self,
+        name: str,
+        selectors: list[tuple[int, int | None]],
+        exit_code: int | None,
+    ) -> bool:
+        if self._jobs_by_id is None:
+            return True
+        matched: list[Job] = []
+        for job_id, index in selectors:
+            elements = self._jobs_by_id.get(job_id, [])
+            if index is None:
+                matched.extend(elements)
+            else:
+                matched.extend(j for j in elements if j.index == index)
+        if not matched:
+            return False
+        if name == "done":
+            return all(job.status == DONE for job in matched)
+        if name == "ended":
+            return all(job.status in FINISHED for job in matched)
+        return all(
+            job.status in FINISHED and job.exit_code == exit_code for job in matched
+        )
+
+
+def _expand_spec(spec: str, expr: str) -> list[tuple[int, int | None]]:
+    """``123``, ``123[2]`` and ``123[1-3,5]`` as job selectors."""
+    try:
+        if "[" not in spec:
+            return [(int(spec), None)]
+        id_text, _, rest = spec.partition("[")
+        job_id = int(id_text)
+        selectors: list[tuple[int, int | None]] = []
+        for part in rest[:-1].split(","):
+            if "-" in part:
+                start_text, _, end_text = part.partition("-")
+                start, end = int(start_text), int(end_text)
+                if end < start:
+                    raise ValueError(spec)
+                selectors.extend((job_id, i) for i in range(start, end + 1))
+            else:
+                selectors.append((job_id, int(part)))
+        return selectors
+    except ValueError:
+        raise LsfError(f"Invalid dependency <{expr}>.") from None
+
+
+def dependencies_satisfied(
+    expr: str, jobs_by_id: Mapping[int, list[Job]]
+) -> bool:
+    """Whether a ``-w`` expression currently holds; bad syntax never holds."""
+    try:
+        return _DependencyParser(expr, jobs_by_id).parse()
+    except LsfError:
+        return False
+
+
+def dependency_selectors(expr: str) -> list[tuple[int, int | None]]:
+    """Every jobspec an expression mentions, validating its syntax."""
+    parser = _DependencyParser(expr, None)
+    parser.parse()
+    return parser.selectors

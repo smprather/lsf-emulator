@@ -11,6 +11,7 @@ import fcntl
 import grp
 import logging
 import os
+import platform
 import shutil
 import signal
 import socket
@@ -21,8 +22,15 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from . import executor
-from .config import Roots, Settings, load_settings, memory_to_mb, write_default_config
+from . import __version__, executor
+from .config import (
+    Roots,
+    Settings,
+    load_settings,
+    memory_to_mb,
+    queue_allows_user,
+    write_default_config,
+)
 from .errors import LsfError
 from .models import (
     DONE,
@@ -38,7 +46,7 @@ from .models import (
 )
 from .patterns import substitute
 from .protocol import decode, encode, response_error, response_ok
-from .scheduler import capacity, choose, pending_reason
+from .scheduler import capacity, choose, dependency_selectors, pending_reason
 from .store import Store
 
 #: How long `start` waits for the daemon to accept connections.
@@ -179,6 +187,12 @@ class Daemon:
             "query_jobs": self._query_jobs,
             "history": self._history,
             "kill": self._kill,
+            "stop": self._stop,
+            "resume": self._resume,
+            "peek": self._peek,
+            "modify": self._modify,
+            "accounting": self._accounting,
+            "cluster": self._cluster,
         }
 
     def handle(self, req: dict) -> dict:
@@ -196,7 +210,7 @@ class Daemon:
             return response_error("Internal error.")
 
     def _status(self, args: dict) -> dict:
-        return {"running": True, "pid": os.getpid()}
+        return {"running": True, "pid": os.getpid(), "version": __version__}
 
     def _shutdown(self, args: dict) -> dict:
         self.stopping = True
@@ -205,13 +219,23 @@ class Daemon:
     def _submit(self, args: dict) -> dict:
         """Record a submission (an array's every element) and wake the scheduler."""
         queue_name = args["queue"]
-        if not any(queue.name == queue_name for queue in self.settings.queues):
+        queue = self.settings.queue(queue_name)
+        if queue is None:
             raise LsfError(f"Queue <{queue_name}> does not exist. Job not submitted.")
+        submitter = args.get("user", "")
+        if not queue_allows_user(queue, submitter):
+            raise LsfError(
+                f"User <{submitter}> is not allowed to submit to queue"
+                f" <{queue_name}>. Job not submitted."
+            )
         command = args.get("command")
         if command is None:
             command = args.get("script")
         if not command:
             raise LsfError("No command or job script. Job not submitted.")
+        dependencies = args.get("dependencies") or ""
+        if dependencies:
+            self._validate_dependencies(dependencies)
         now = time.time()
         indices = args.get("indices")
         elements = list(indices) if indices else [0]
@@ -223,7 +247,22 @@ class Daemon:
         # the daemon's own working directory is unrelated, so make them absolute.
         stdout_pattern = _absolute_pattern(args.get("stdout"), cwd)
         stderr_pattern = _absolute_pattern(args.get("stderr"), cwd)
+        resolved_cwds: dict[int, str] = {}
         for index in elements:
+            group = ""
+            if "%G" in cwd:
+                with contextlib.suppress(KeyError, OSError):
+                    group = grp.getgrgid(os.getgid()).gr_name
+            resolved_cwd = substitute(
+                cwd, job_id=job_id, index=index,
+                project=project, user=user, group=group,
+            )
+            if not Path(resolved_cwd).is_dir():
+                raise LsfError(
+                    f"CWD <{resolved_cwd}>: No such file or directory."
+                    " Job not submitted."
+                )
+            resolved_cwds[index] = resolved_cwd
             for pattern in (stdout_pattern, stderr_pattern):
                 if pattern is None:
                     continue
@@ -269,7 +308,7 @@ class Daemon:
                     mem_limit_mb=mem_limit,
                     runtime_limit_s=args.get("runtime_limit_s"),
                     command=command,
-                    cwd=cwd,
+                    cwd=resolved_cwds[index],
                     stdin_path=args.get("stdin_path"),
                     stdout_path=stdout_pattern,
                     stderr_path=stderr_pattern,
@@ -279,10 +318,27 @@ class Daemon:
                     exec_host=None,
                     priority=args.get("priority", 0),
                     reason="Waiting for dispatch",
+                    dependencies=dependencies,
                 )
             )
         self.notify()
         return {"id": job_id, "indices": elements}
+
+    def _validate_dependencies(self, expr: str) -> None:
+        """Check a ``-w`` expression's syntax and that its jobs exist."""
+        try:
+            selectors = dependency_selectors(expr)
+        except LsfError:
+            raise LsfError(
+                f"Invalid dependency <{expr}>. Job not submitted."
+            ) from None
+        for job_id, index in selectors:
+            if not self.store.list_jobs(ids=[(job_id, index)]):
+                display = f"{job_id}[{index}]" if index is not None else str(job_id)
+                raise LsfError(
+                    f"Dependency job <{display}> does not exist."
+                    " Job not submitted."
+                )
 
     def _wait_jobs(self, args: dict) -> dict:
         """Block until every selected element finished (bsub -K)."""
@@ -329,18 +385,187 @@ class Daemon:
                 state: int(round(durations.get(state, 0.0)))
                 for state in ("PEND", "PSUSP", "RUN", "USUSP", "SSUSP", "UNKWN")
             }
-            rows.append(
+            row = {
+                "id": job.id,
+                "index": job.index,
+                "display_id": job.display_id(),
+                "user": job.user,
+                "name": job.name,
+                "states": states,
+                "total": sum(states.values()),
+            }
+            if args.get("long"):
+                row["events"] = self.store.list_events(job.id, job.index)
+            rows.append(row)
+        return {"rows": rows}
+
+    def _accounting(self, args: dict) -> dict:
+        """Finished jobs matching the client's filters, for bacct."""
+        ids = (
+            [(int(job_id), index) for job_id, index in args["ids"]]
+            if args.get("ids")
+            else None
+        )
+        since = args.get("since")
+        jobs = self.store.list_jobs(
+            ids=ids, user=args.get("user"), name=args.get("name"),
+            statuses=(DONE, EXIT),
+        )
+        if since is not None:
+            jobs = [job for job in jobs if (job.end_time or 0) >= since]
+        return {"jobs": [job_dict(job) for job in jobs]}
+
+    def _modify(self, args: dict) -> dict:
+        """Apply bmod field changes to pending jobs, one element at a time."""
+        requested = args.get("fields") or {}
+        with self._lock:
+            jobs, ids = self._select_jobs(
+                args, (PEND, PSUSP, RUN, USUSP, SSUSP, DONE, EXIT, UNKWN)
+            )
+            modified: list[str] = []
+            not_modified: list[str] = []
+            for job in jobs:
+                fields = self._modify_fields(job, requested)
+                if fields is None or job.status not in (PEND, PSUSP):
+                    not_modified.append(job.display_id())
+                    continue
+                self.store.update_fields(job.id, job.index, fields)
+                self.store.add_event(
+                    job.id, job.index, time.time(), "modify",
+                    ", ".join(sorted(fields)),
+                )
+                modified.append(job.display_id())
+            self.notify()
+            return {
+                "modified": modified,
+                "not_modified": not_modified,
+                "not_found": self._not_found(ids, jobs),
+            }
+
+    def _modify_fields(self, job: Job, requested: dict) -> dict | None:
+        """One job's concrete field changes, or None when they are invalid.
+
+        Queue changes recheck existence and the queue's USERS list; output
+        patterns are resolved against the job's directory and their parent
+        must exist, exactly as at submission.
+        """
+        fields: dict[str, object] = {}
+        if "queue" in requested:
+            queue = self.settings.queue(requested["queue"])
+            if queue is None or not queue_allows_user(queue, job.user):
+                return None
+            fields["queue"] = requested["queue"]
+        for key in ("name", "slots", "mem_request_mb", "mem_limit_mb",
+                    "runtime_limit_s", "project", "priority"):
+            if key in requested:
+                fields[key] = requested[key]
+        if "dependencies" in requested:
+            expr = requested["dependencies"]
+            if expr:
+                try:
+                    self._validate_dependencies(expr)
+                except LsfError:
+                    return None
+            fields["dependencies"] = expr
+        for key, column in (("stdout", "stdout_path"), ("stderr", "stderr_path")):
+            if key in requested:
+                pattern = _absolute_pattern(requested[key], job.cwd)
+                path = Path(
+                    substitute(pattern, job_id=job.id, index=job.index,
+                               project=job.project, user=job.user)
+                )
+                if not path.parent.is_dir():
+                    return None
+                fields[column] = pattern
+        if "stdin" in requested:
+            stdin_path = Path(requested["stdin"])
+            if not stdin_path.is_absolute():
+                stdin_path = Path(job.cwd) / stdin_path
+            if not stdin_path.is_file():
+                return None
+            fields["stdin_path"] = str(stdin_path)
+        return fields
+
+    def _cluster(self, args: dict) -> dict:
+        """Queue, host and user counts plus settings, for the cluster views."""
+        active = self.store.list_jobs(
+            statuses=(PEND, PSUSP, RUN, USUSP, SSUSP, UNKWN)
+        )
+        queues = []
+        for queue in self.settings.queues:
+            mine = [job for job in active if job.queue == queue.name]
+            queues.append(
                 {
-                    "id": job.id,
-                    "index": job.index,
-                    "display_id": job.display_id(),
-                    "user": job.user,
-                    "name": job.name,
-                    "states": states,
-                    "total": sum(states.values()),
+                    "name": queue.name,
+                    "priority": queue.priority,
+                    "status": "Open:Active",
+                    "max_jobs": queue.max_jobs,
+                    "qjob_limit": queue.qjob_limit,
+                    "ujob_limit": queue.ujob_limit,
+                    "pjob_limit": queue.pjob_limit,
+                    "hjob_limit": queue.hjob_limit,
+                    "njobs": len(mine),
+                    "pend": sum(job.status == PEND for job in mine),
+                    "run": sum(job.status == RUN for job in mine),
+                    "susp": sum(
+                        job.status in (PSUSP, USUSP, SSUSP) for job in mine
+                    ),
+                    "description": queue.description,
+                    "users": list(queue.users),
+                    "hosts": list(queue.hosts),
                 }
             )
-        return {"rows": rows}
+        host = self.settings.host()
+        on_host = [job for job in active if job.exec_host == host.name]
+        used_slots = sum(
+            job.slots
+            for job in on_host
+            if job.status in (RUN, USUSP, SSUSP)
+        )
+        hosts = [
+            {
+                "name": host.name,
+                "status": "ok",
+                "slots": host.slots,
+                "memory_mb": host.memory_mb,
+                "max_jobs": host.max_jobs,
+                "njobs": len(on_host),
+                "run": sum(job.status == RUN for job in on_host),
+                "ssusp": sum(job.status == SSUSP for job in on_host),
+                "ususp": sum(job.status == USUSP for job in on_host),
+                "rsv": 0,
+                "free_slots": host.slots - used_slots,
+                "host_type": platform.machine().upper() or "X86_64",
+                "model": "-",
+                "cpu_factor": 1.0,
+            }
+        ]
+        seen_users = {job.user for job in self.store.list_jobs()}
+        users = []
+        for user in sorted(seen_users | {job.user for job in active}):
+            mine = [job for job in active if job.user == user]
+            users.append(
+                {
+                    "user": user,
+                    "njobs": len(mine),
+                    "pend": sum(job.status == PEND for job in mine),
+                    "run": sum(job.status == RUN for job in mine),
+                    "ssusp": sum(job.status == SSUSP for job in mine),
+                    "ususp": sum(job.status == USUSP for job in mine),
+                    "rsv": 0,
+                }
+            )
+        return {
+            "queues": queues,
+            "hosts": hosts,
+            "users": users,
+            "params": dict(self.settings.params),
+            "default_queue": self.settings.default_queue,
+            "sched_interval": self.settings.sched_interval,
+            "cluster_name": self.settings.cluster_name,
+            "host_name": host.name,
+            "version": __version__,
+        }
 
     def _kill(self, args: dict) -> dict:
         """Terminate or signal the jobs a bkill command selected."""
@@ -348,8 +573,15 @@ class Daemon:
         with self._lock:
             return self._kill_locked(args)
 
-    def _kill_locked(self, args: dict) -> dict:
-        sig = args.get("signal", signal.SIGTERM)
+    def _select_jobs(
+        self, args: dict, statuses: tuple[str, ...]
+    ) -> tuple[list[Job], list[tuple[int, int | None]] | None]:
+        """The jobs a job-control command selected, and their requested IDs.
+
+        Shared by bkill, bstop, bresume and bpeek: IDs (0 meaning all of the
+        caller's jobs), a ``-J`` name, a ``-q`` queue and a ``-u`` user all
+        combine as filters over the store.
+        """
         ids = (
             [(int(job_id), index) for job_id, index in args["ids"]]
             if args.get("ids")
@@ -357,17 +589,36 @@ class Daemon:
         )
         if ids is not None and any(job_id == 0 for job_id, _ in ids):
             ids = None  # ID 0 means all of the caller's jobs.
+        jobs = self.store.list_jobs(
+            ids=ids, user=args.get("user"), name=args.get("name"), statuses=statuses
+        )
+        if args.get("queue"):
+            jobs = [job for job in jobs if job.queue == args["queue"]]
+        return jobs, ids
+
+    @staticmethod
+    def _not_found(
+        ids: list[tuple[int, int | None]] | None, jobs: list[Job]
+    ) -> list[str]:
+        """Requested selectors that matched no job, as display strings."""
+        return [
+            f"{job_id}[{index}]" if index is not None else str(job_id)
+            for job_id, index in ids or ()
+            if not any(
+                job.id == job_id and (index is None or job.index == index)
+                for job in jobs
+            )
+        ]
+
+    def _kill_locked(self, args: dict) -> dict:
+        sig = args.get("signal", signal.SIGTERM)
         if args.get("pending_only"):
             statuses: tuple[str, ...] = (PEND, PSUSP)
         elif args.get("running_only"):
             statuses = (RUN, USUSP, SSUSP)
         else:
             statuses = (PEND, PSUSP, RUN, USUSP, SSUSP, UNKWN)
-        jobs = self.store.list_jobs(
-            ids=ids, user=args.get("user"), name=args.get("name"), statuses=statuses
-        )
-        if args.get("queue"):
-            jobs = [job for job in jobs if job.queue == args["queue"]]
+        jobs, ids = self._select_jobs(args, statuses)
         matched: list[str] = []
         now = time.time()
         for job in jobs:
@@ -389,16 +640,82 @@ class Daemon:
                 if sig in (signal.SIGTERM, signal.SIGKILL):
                     # Escalate to KILL if the job ignores TERM.
                     self._kill_deadlines[(job.id, job.index)] = now + self.KILL_GRACE
-        not_found = [
-            f"{job_id}[{index}]" if index is not None else str(job_id)
-            for job_id, index in ids or ()
-            if not any(
-                job.id == job_id and (index is None or job.index == index)
-                for job in jobs
-            )
-        ]
         self.notify()
-        return {"matched": matched, "not_found": not_found}
+        return {"matched": matched, "not_found": self._not_found(ids, jobs)}
+
+    # Statuses bstop and bresume act on: everything not finished or unknown.
+    _SUSPENDABLE = (PEND, PSUSP, RUN, USUSP, SSUSP)
+
+    def _stop(self, args: dict) -> dict:
+        """Suspend the selected jobs: PEND to PSUSP, RUN to USUSP (bstop)."""
+        with self._lock:
+            jobs, ids = self._select_jobs(args, self._SUSPENDABLE)
+            matched: list[str] = []
+            now = time.time()
+            for job in jobs:
+                matched.append(job.display_id())
+                if job.status == PEND:
+                    self.store.set_status(
+                        job.id, job.index, PSUSP, now=now, reason="Stopped by user"
+                    )
+                elif job.status == RUN:
+                    self.signal_job(job, signal.SIGSTOP)
+                    self.store.set_status(job.id, job.index, USUSP, now=now)
+            self.notify()
+            return {"matched": matched, "not_found": self._not_found(ids, jobs)}
+
+    def _resume(self, args: dict) -> dict:
+        """Resume suspended jobs: PSUSP to PEND, USUSP to RUN (bresume)."""
+        with self._lock:
+            jobs, ids = self._select_jobs(args, self._SUSPENDABLE)
+            matched: list[str] = []
+            now = time.time()
+            for job in jobs:
+                matched.append(job.display_id())
+                if job.status == PSUSP:
+                    self.store.set_status(
+                        job.id, job.index, PEND, now=now,
+                        reason="Waiting for dispatch",
+                    )
+                elif job.status == USUSP:
+                    self.signal_job(job, signal.SIGCONT)
+                    self.store.set_status(job.id, job.index, RUN, now=now)
+            self.notify()
+            return {"matched": matched, "not_found": self._not_found(ids, jobs)}
+
+    def _peek(self, args: dict) -> dict:
+        """The current output and error text of the selected jobs (bpeek)."""
+        with self._lock:
+            jobs, ids = self._select_jobs(
+                args, (PEND, PSUSP, RUN, DONE, EXIT, USUSP, SSUSP, UNKWN)
+            )
+        return {
+            "jobs": [
+                {
+                    "display_id": job.display_id(),
+                    "stdout": self._read_output(job, "stdout"),
+                    "stderr": self._read_output(job, "stderr"),
+                }
+                for job in jobs
+            ],
+            "not_found": self._not_found(ids, jobs),
+        }
+
+    def _read_output(self, job: Job, stream: str) -> str:
+        """A job's output text so far, spool temp file included.
+
+        With direct output the job writes its target file live. With buffered
+        output it writes ``<stream>.tmp`` in the spool directory until the
+        job finishes, and bpeek must show that file in the meantime.
+        """
+        job_dir = self.roots.jobs_dir / f"{job.id}.{job.index}"
+        tmp = job_dir / f"{stream}.tmp"
+        target = Path(job.output_spool if stream == "stdout" else job.error_spool)
+        path = tmp if (not self.settings.stdout_direct and tmp.is_file()) else target
+        try:
+            return path.read_text(errors="replace")
+        except OSError:
+            return ""
 
     def serve_forever(self) -> None:
         """Serve requests until a client asks for shutdown."""
@@ -467,8 +784,11 @@ class Daemon:
             if job.array_id is not None
         }
         occupying = self.store.list_jobs(statuses=(RUN, USUSP, SSUSP))
+        jobs_by_id: dict[int, list[Job]] = {}
+        for known in self.store.list_jobs():
+            jobs_by_id.setdefault(known.id, []).append(known)
         chosen = choose(pending, capacity(host, occupying), queues,
-                        array_max_running=array_caps)
+                        array_max_running=array_caps, jobs_by_id=jobs_by_id)
         dispatched = 0
         for job in chosen:
             try:
@@ -486,7 +806,8 @@ class Daemon:
         left = capacity(host, occupying)
         for job in self.store.pending_jobs():
             reason = pending_reason(
-                job, left, queues, array_max_running=array_caps
+                job, left, queues,
+                array_max_running=array_caps, jobs_by_id=jobs_by_id,
             )
             if job.reason != reason:
                 self.store.set_reason(job.id, job.index, reason)

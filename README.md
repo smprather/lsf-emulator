@@ -25,6 +25,7 @@ uv sync
 ```
 bsub sleep 10                 # Job <1> is submitted to queue <normal>.
 bjobs                         # JOBID USER STAT QUEUE FROM_HOST EXEC_HOST JOB_NAME SUBMIT_TIME
+bqueues                       # QUEUE_NAME PRIO STATUS MAX JL/U ... NJOBS PEND RUN SUSP
 bhist                         # Summary of time in seconds spent in various states
 bkill 1
 lsfem daemon status           # mbatchd is running (pid ...)
@@ -45,21 +46,50 @@ its state transitions recorded for `bhist`.
 ```
 $LSFEM_ROOT/                 default ~/.lsfem
   conf/lsf.conf              settings (generated on first use)
+  conf/lsb.queues            queue definitions (optional)
+  conf/lsb.hosts             host slot counts (optional)
+  conf/lsb.params            cluster parameters (optional)
   work/mbatchd.sock          Unix socket
   work/state.db              SQLite job state
   work/jobs/<id>.<index>/     per-job spool: job.sh, env, stdout, stderr
   log/mbatchd.log
 ```
 
-## Commands (milestone 1)
+## Commands
 
 | Command | Supported |
 |---------|-----------|
-| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (`rusage[mem=N]` with optional `K/M/G/T/P/E/Z` units, `span[hosts=1]`), `-M` (same memory units), `-W`, `-o`, `-e`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives |
-| `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
-| `bhist` | job IDs, `-a`, `-u`, `-V`; window from `LSB_BHIST_HOURS` (default one week) |
+| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (`rusage[mem=N]` with optional `K/M/G/T/P/E/Z` units, `span[hosts=1]`), `-M` (same memory units), `-W`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`, `-e`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue |
+| `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-o` (custom fields: `JOBID USER JOB_NAME STAT QUEUE FROM_HOST EXEC_HOST PROJECT SUBMIT_TIME START_TIME END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND`), `-json`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
+| `bhist` | job IDs, `-l`, `-a`, `-u`, `-V`; window from `LSB_BHIST_HOURS` (default one week) |
 | `bkill` | job IDs (including `0` for all your jobs), `-J`, `-q`, `-u`, `-p`, `-r`, `-s` |
+| `bstop` | job IDs, `-J`, `-q`, `-u`; pending jobs become PSUSP, running jobs USUSP |
+| `bresume` | job IDs, `-J`, `-q`, `-u`; PSUSP returns to PEND, USUSP continues |
+| `bwait` | job IDs, `-J`, `-u`, `-a`; exits with the first failing job's status |
+| `bpeek` | job IDs, `-J`, `-u`; prints each job's output then error text so far |
+| `bmod` | job IDs with `-J` (rename), `-q`, `-n`, `-R`, `-M`, `-W`, `-w`, `-o`, `-e`, `-i`, `-P`, `-sp`; pending jobs only |
+| `bacct` | job IDs, `-l`, `-a`, `-u`, `-J`, `-V`; finished jobs in the `LSB_BHIST_HOURS` window |
+| `bqueues` | queue names, `-l`, `-w`, `-V` |
+| `bhosts` | host names, `-l`, `-w`, `-V` |
+| `lsload` | host names, `-l`, `-w`, `-a`, `-V` |
+| `lshosts` | host names, `-l`, `-w`, `-V` |
+| `busers` | user names or `all`, `-l`, `-w`, `-V`; no argument shows the current user |
+| `bparams` | `-a`, `-l`, `-V` |
+| `lsid` | `-V` |
 | `lsfem` | `daemon start\|stop\|restart\|status`, `config show\|check`, `reset`, `version` |
+
+Queues are defined in `lsb.queues` (`Begin Queue` blocks: `QUEUE_NAME`,
+`PRIORITY`, `DESCRIPTION`, `HOSTS`, `USERS`, `QJOB_LIMIT`, `UJOB_LIMIT`,
+`MAX_JOBS`, `PJOB_LIMIT`, `HJOB_LIMIT`; `-`, `()` and `0` limits mean no
+limit). `QJOB_LIMIT` and `UJOB_LIMIT` hold jobs pending once reached, and a
+queue's `USERS` list (`all`, a user name, or `@group` for the user's primary
+group) decides who may submit to it. `lsb.params` supplies `DEFAULT_QUEUE`
+(the queue `bsub` uses without `-q`) and `MBD_SLEEP_TIME` (the dispatch
+interval, unless `LSB_SCHED_INTERVAL` is set). `lsb.hosts` supplies the
+host's `MXJ` slot count from the row naming this host, or the `default` row;
+`LSFEM_HOST_SLOTS` still wins over both. With none of the batch files
+present, the defaults are one `normal` queue and this host with a slot per
+CPU.
 
 Unsupported options fail loudly with an error; they are never silently
 ignored.
@@ -70,7 +100,7 @@ ignored.
 |----------|---------|
 | `LSFEM_ROOT` | Instance root (default `~/.lsfem`) |
 | `LSF_ENVDIR` | Configuration directory (default `$LSFEM_ROOT/conf`) |
-| `LSB_BHIST_HOURS` | How far back `bhist` looks (default 168) |
+| `LSB_BHIST_HOURS` | How far back `bhist` and `bacct` look (default 168) |
 
 `lsf.conf` settings: `LSF_CLUSTER_NAME`, `LSF_UNIT_FOR_LIMITS` (KB/MB/GB),
 `LSB_STDOUT_DIRECT`, `LSB_SCHED_INTERVAL`, `LSFEM_HOST_SLOTS`,
@@ -88,6 +118,24 @@ ignored.
   to mail.
 - `-W` is accepted and enforced, but only whole minutes (LSF's
   `[hour:]minute`).
+- Queue `HOSTS`, `MAX_JOBS`, `PJOB_LIMIT` and `HJOB_LIMIT` are parsed and
+  shown by `bqueues` but not enforced; only `QJOB_LIMIT`, `UJOB_LIMIT` and
+  `USERS` bite. In `lsb.hosts` only the `MXJ` of this host's row (or the
+  `default` row) is honoured; host types and groups are ignored.
+- `lsload` reads the local machine: the 1-minute load average stands in for
+  `r15s`, utilisation is derived from load, and `pg`, `ls` and `io` read as
+  zero. `busers` shows `-` for `JL/P` and `MAX` (there is no `lsb.users`),
+  and `lshosts` shows `-` for the model and `(mg)` for resources.
+  `bparams` falls back to the dispatch interval for the job checking
+  interval when `SBD_SLEEP_TIME` is unset.
+- Dependencies (`-w`) accept numeric job and array-element specs only, and a
+  condition must hold for every matched element. `-outdir` names its files
+  `%J.%I.out` and `%J.%I.err`. Interactive `bsub -I` is not supported.
+- `bmod` changes pending jobs only; running and finished jobs are reported
+  as not modified. `bpeek` prints raw output and error text with no headers.
+- The daemon reads its configuration once at startup; restart it to apply
+  edits to `lsf.conf` or the batch files. `SSUSP` is displayed and counted
+  but never assigned, because one local host has no system-suspend source.
 - No email, fairshare, preemption, MultiCluster, or application profiles.
 - Identity output says "LSF emulator" rather than claiming to be LSF.
 - Where LSF's own wording for an edge case is unknown, the emulator picks

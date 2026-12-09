@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from . import EMULATOR_NAME, __version__, daemon
-from .config import Roots, load_settings
+from .config import KNOWN_LSF_CONF_KEYS, Roots, load_settings, parse_lsf_conf
 from .errors import LsfError
 
 _USAGE = """\
@@ -34,6 +34,9 @@ def _dispatch(args: list[str]) -> int:
         print(_USAGE, file=sys.stderr, end="")
         return 2
     command, rest = args[0], args[1:]
+    if command in ("-h", "--help"):
+        print(_USAGE, end="")
+        return 0
     if command == "version" and not rest:
         print(f"lsfem {__version__} ({EMULATOR_NAME})")
         return 0
@@ -49,6 +52,9 @@ def _dispatch(args: list[str]) -> int:
 def _daemon(args: list[str]) -> int:
     if not args:
         raise LsfError("lsfem: daemon requires an action", exit_code=2)
+    if args[0] in ("-h", "--help"):
+        print(_USAGE, end="")
+        return 0
     action, rest = args[0], args[1:]
     if rest:
         raise LsfError(f"lsfem: unexpected arguments: {' '.join(rest)}", exit_code=2)
@@ -86,6 +92,9 @@ def _daemon(args: list[str]) -> int:
 def _config(args: list[str]) -> int:
     if not args:
         raise LsfError("lsfem: config requires an action", exit_code=2)
+    if args[0] in ("-h", "--help"):
+        print(_USAGE, end="")
+        return 0
     action, rest = args[0], args[1:]
     if rest:
         raise LsfError(f"lsfem: unexpected arguments: {' '.join(rest)}", exit_code=2)
@@ -107,6 +116,8 @@ def _config_show(roots: Roots) -> int:
         f"LSB_SCHED_INTERVAL = {settings.sched_interval}",
         f"LSFEM_HOST_SLOTS = {host.slots}",
         f"LSFEM_HOST_MEMORY_MB = {host.memory_mb}",
+        f"DEFAULT_QUEUE = {settings.default_queue}",
+        f"HOST {host.name} SLOTS {host.slots} MEMORY_MB {host.memory_mb}",
     ]
     lines.extend(
         f"QUEUE {queue.name} PRIORITY {queue.priority}" for queue in settings.queues
@@ -121,8 +132,25 @@ def _config_check(roots: Roots) -> int:
     except LsfError as exc:
         print(exc.message, file=sys.stderr)
         return exc.exit_code
+    unknown = _unknown_lsf_conf_keys(roots)
+    if unknown:
+        for key in unknown:
+            print(f"Unknown lsf.conf key: {key}", file=sys.stderr)
+        return 255
     print("Configuration OK")
     return 0
+
+
+def _unknown_lsf_conf_keys(roots: Roots) -> list[str]:
+    """Keys in ``lsf.conf`` the emulator does not honour, in file order."""
+    path = roots.conf / "lsf.conf"
+    if not path.is_file():
+        return []
+    try:
+        conf = parse_lsf_conf(path.read_text())
+    except OSError:
+        return []
+    return [key for key in conf if key not in KNOWN_LSF_CONF_KEYS]
 
 
 def _reset() -> int:

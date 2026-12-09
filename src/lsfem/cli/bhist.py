@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from ..client import call
 from ..config import Roots
 from ..errors import LsfError
-from ..output import StateTotals, bhist_table, version_line
+from ..output import StateTotals, bhist_long, bhist_table, version_line
 from .common import format_job_selector, missing_job_ids, parse_job_ids, run_main
 
 #: bhist looks this many hours back unless LSB_BHIST_HOURS says otherwise.
@@ -21,11 +21,13 @@ class BhistOptions:
     ids: tuple[tuple[int, int | None], ...]
     all_users: bool
     user: str | None
+    long: bool = False
 
 
 def parse_bhist(argv: list[str]) -> BhistOptions:
     ids: list[str] = []
     all_users = False
+    long = False
     user = None
     position = 0
     while position < len(argv):
@@ -38,12 +40,16 @@ def parse_bhist(argv: list[str]) -> BhistOptions:
             continue
         if token == "-a":
             all_users = True
+        elif token == "-l":
+            long = True
         elif token.startswith("-"):
             raise LsfError(f"Option <{token}> is not supported.")
         else:
             ids.append(token)
         position += 1
-    return BhistOptions(ids=parse_job_ids(ids), all_users=all_users, user=user)
+    return BhistOptions(
+        ids=parse_job_ids(ids), all_users=all_users, user=user, long=long
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,8 +81,12 @@ def _bhist(argv: list[str]) -> int:
         ids=[list(pair) for pair in opts.ids] or None,
         user=user,
         since=since,
+        long=opts.long,
     )
     history = result["rows"]
+    if opts.long and history:
+        print(bhist_long(history))
+        return _report(history, opts)
     rows = [
         StateTotals(
             display_id=row["display_id"],

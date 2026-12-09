@@ -1,9 +1,14 @@
 """Plumbing shared by the LSF-like command-line clients."""
 
+import getpass
 import sys
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
+from ..client import call
+from ..config import Roots
 from ..errors import LsfError
+from ..output import HostRow, QueueRow, UserRow
 
 
 def run_main(fn: Callable[[list[str]], int]) -> int:
@@ -69,3 +74,184 @@ def missing_job_ids(
 def format_job_selector(job_id: int, index: int | None) -> str:
     """A job selector as LSF displays it: ``12`` or ``12[4]``."""
     return str(job_id) if index is None else f"{job_id}[{index}]"
+
+
+def parse_options(
+    argv: list[str],
+    *,
+    flag_options: set[str],
+    value_options: set[str] | None = None,
+) -> tuple[dict[str, str], set[str], list[str]]:
+    """Split a cluster-view command line into values, flags and names.
+
+    Anything that is not a known flag or value option fails loudly, matching
+    the older commands: an unsupported option is never silently ignored.
+    """
+    values: dict[str, str] = {}
+    flags: set[str] = set()
+    names: list[str] = []
+    wanted = value_options or set()
+    position = 0
+    while position < len(argv):
+        token = argv[position]
+        if token in wanted:
+            if position + 1 >= len(argv):
+                raise LsfError(f"Option <{token}> requires an argument.")
+            values[token] = argv[position + 1]
+            position += 2
+            continue
+        if token in flag_options:
+            flags.add(token)
+        elif token.startswith("-"):
+            raise LsfError(f"Option <{token}> is not supported.")
+        else:
+            names.append(token)
+        position += 1
+    return values, flags, names
+
+
+def resolve_user(value: str | None, *, all_users: bool = False) -> str | None:
+    """The ``-u`` argument as a daemon filter: ``all`` and ``-a`` mean None."""
+    if all_users or value == "all":
+        return None
+    return value if value is not None else getpass.getuser()
+
+
+@dataclass(frozen=True)
+class JobControlOptions:
+    """The selectors bkill-, bstop- and bresume-style commands share."""
+
+    ids: tuple[tuple[int, int | None], ...]
+    name: str | None
+    queue: str | None
+    user: str | None
+
+
+def parse_job_control(argv: list[str]) -> JobControlOptions:
+    """Job IDs plus ``-J``/``-q``/``-u`` selectors, failing loudly otherwise."""
+    values, _flags, names = parse_options(
+        argv, flag_options=set(), value_options={"-J", "-q", "-u"}
+    )
+    return JobControlOptions(
+        ids=parse_job_ids(names),
+        name=values.get("-J"),
+        queue=values.get("-q"),
+        user=resolve_user(values.get("-u")),
+    )
+
+
+def execute_job_control(
+    roots: Roots, cmd: str, opts: JobControlOptions, verb: str
+) -> int:
+    """Run a matched/not-found job-control request and report like bkill."""
+    if not opts.ids and opts.name is None and opts.queue is None:
+        raise LsfError("No job ID specified.")
+    result = call(
+        roots,
+        cmd,
+        ids=[list(pair) for pair in opts.ids] or None,
+        name=opts.name,
+        queue=opts.queue,
+        user=opts.user,
+    )
+    for display in result["matched"]:
+        print(f"Job <{display}> is being {verb}")
+    for display in result["not_found"]:
+        print(f"Job <{display}> is not found", file=sys.stderr)
+    return 0 if result["matched"] else 1
+
+
+def fetch_cluster(roots: Roots) -> dict:
+    """The daemon's queue, host, user and settings snapshot."""
+    return call(roots, "cluster")
+
+
+def queue_rows(cluster: dict) -> list[QueueRow]:
+    """The daemon's queue dicts as output rows."""
+    return [
+        QueueRow(
+            name=item["name"],
+            priority=item["priority"],
+            status=item["status"],
+            max_jobs=item["max_jobs"],
+            qjob_limit=item["qjob_limit"],
+            ujob_limit=item["ujob_limit"],
+            pjob_limit=item["pjob_limit"],
+            hjob_limit=item["hjob_limit"],
+            njobs=item["njobs"],
+            pend=item["pend"],
+            run=item["run"],
+            susp=item["susp"],
+            description=item["description"],
+            users=tuple(item["users"]),
+            hosts=tuple(item["hosts"]),
+        )
+        for item in cluster["queues"]
+    ]
+
+
+def host_rows(cluster: dict) -> list[HostRow]:
+    """The daemon's host dicts as output rows."""
+    return [
+        HostRow(
+            name=item["name"],
+            slots=item["slots"],
+            memory_mb=item["memory_mb"],
+            max_jobs=item["max_jobs"],
+            status=item["status"],
+            njobs=item["njobs"],
+            run=item["run"],
+            ssusp=item["ssusp"],
+            ususp=item["ususp"],
+            rsv=item["rsv"],
+            free_slots=item["free_slots"],
+            host_type=item["host_type"],
+            model=item["model"],
+            cpu_factor=item["cpu_factor"],
+        )
+        for item in cluster["hosts"]
+    ]
+
+
+def user_rows(cluster: dict) -> list[UserRow]:
+    """The daemon's user dicts as output rows."""
+    return [
+        UserRow(
+            user=item["user"],
+            njobs=item["njobs"],
+            pend=item["pend"],
+            run=item["run"],
+            ssusp=item["ssusp"],
+            ususp=item["ususp"],
+            rsv=item["rsv"],
+        )
+        for item in cluster["users"]
+    ]
+
+
+def select_named(
+    rows: list, names: tuple[str, ...], attribute: str
+) -> tuple[list, list[str]]:
+    """The rows named on the command line, plus the names that matched none.
+
+    With no names every row is selected. ``attribute`` names the row field a
+    name matches (``name`` for queues and hosts, ``user`` for users).
+    """
+    if not names:
+        return list(rows), []
+    by_name = {getattr(row, attribute): row for row in rows}
+    selected = []
+    missing = []
+    for name in names:
+        if name in by_name:
+            if by_name[name] not in selected:
+                selected.append(by_name[name])
+        elif name not in missing:
+            missing.append(name)
+    return selected, missing
+
+
+def report_missing(kind: str, missing: list[str]) -> None:
+    """One ``Queue <x> does not exist.`` line per missing name, on stderr."""
+    for name in missing:
+        print(f"{kind} <{name}> does not exist.", file=sys.stderr)

@@ -1,8 +1,10 @@
 """Root directory discovery and LSF-style configuration."""
 
+import grp
 import hashlib
 import math
 import os
+import pwd
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -77,6 +79,30 @@ class QueueConfig:
     users: tuple[str, ...] = ()
     qjob_limit: int | None = None
     ujob_limit: int | None = None
+    max_jobs: int | None = None
+    #: ``PJOB_LIMIT`` / ``HJOB_LIMIT``: displayed by bqueues, not enforced.
+    pjob_limit: int | None = None
+    hjob_limit: int | None = None
+
+
+def queue_allows_user(queue: QueueConfig, user: str) -> bool:
+    """Whether ``user`` may submit to ``queue`` under its ``USERS`` list.
+
+    An empty list admits everyone, as do ``all`` and the user's own name. An
+    ``@group`` entry admits users whose primary group has that name. Groups a
+    user belongs to only secondarily are not consulted: the emulator runs as
+    one user on one host.
+    """
+    if not queue.users or "all" in queue.users or user in queue.users:
+        return True
+    groups = {entry[1:] for entry in queue.users if entry.startswith("@")}
+    if not groups:
+        return False
+    try:
+        primary = grp.getgrgid(pwd.getpwnam(user).pw_gid).gr_name
+    except (KeyError, OSError):
+        return False
+    return primary in groups
 
 
 @dataclass(frozen=True)
@@ -95,6 +121,9 @@ class Settings:
     sched_interval: float
     queues: tuple[QueueConfig, ...]
     hosts: tuple[HostConfig, ...]
+    default_queue: str = DEFAULT_QUEUE
+    #: The ``lsb.params`` key/value pairs, in file order.
+    params: tuple[tuple[str, str], ...] = ()
 
     def queue(self, name: str) -> QueueConfig | None:
         for queue in self.queues:
@@ -118,6 +147,189 @@ def parse_lsf_conf(text: str) -> dict[str, str]:
         if key:
             values[key] = value.strip()
     return values
+
+
+#: The ``lsf.conf`` keys this emulator honours. ``lsfem config check`` lists
+#: any other key found in the file instead of dropping it silently.
+KNOWN_LSF_CONF_KEYS = frozenset(
+    {
+        "LSF_CLUSTER_NAME",
+        "LSF_UNIT_FOR_LIMITS",
+        "LSB_STDOUT_DIRECT",
+        "LSB_SCHED_INTERVAL",
+        "LSFEM_HOST_SLOTS",
+        "LSFEM_HOST_MEMORY_MB",
+    }
+)
+
+
+def _key_value(line: str) -> tuple[str, str] | None:
+    """A ``KEY = VALUE`` or ``KEY VALUE`` line as an upper-cased pair."""
+    if "=" in line:
+        key, value = line.split("=", 1)
+    else:
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            return None
+        key, value = parts
+    key = key.strip().upper()
+    if not key:
+        return None
+    return key, value.strip()
+
+
+def _strip_comment(value: str) -> str:
+    """A value with a trailing ``# comment`` removed."""
+    return value.split(" #", 1)[0].rstrip()
+
+
+def _limit_value(raw: str | None, key: str, queue_name: str) -> int | None:
+    """A queue limit: ``-``, ``()`` and ``0`` all mean no limit."""
+    if raw is None:
+        return None
+    text = _strip_comment(raw).strip()
+    if text in ("", "-", "()"):
+        return None
+    try:
+        value = int(text)
+    except ValueError:
+        raise LsfError(
+            f"Invalid {key} value {raw!r} for queue <{queue_name}> in lsb.queues."
+        ) from None
+    if value < 0:
+        raise LsfError(
+            f"Invalid {key} value {raw!r} for queue <{queue_name}> in lsb.queues."
+        )
+    return value or None
+
+
+def _queue_from_raw(raw: dict[str, str], seen: set[str]) -> QueueConfig:
+    name = raw.get("QUEUE_NAME", "").strip()
+    if not name:
+        raise LsfError("Queue definition in lsb.queues is missing QUEUE_NAME.")
+    if name in seen:
+        raise LsfError(f"Duplicate queue <{name}> in lsb.queues.")
+    seen.add(name)
+    priority_text = _strip_comment(raw.get("PRIORITY", "")).strip()
+    if priority_text:
+        try:
+            priority = int(priority_text)
+        except ValueError:
+            raise LsfError(
+                f"Invalid PRIORITY value {raw['PRIORITY']!r}"
+                f" for queue <{name}> in lsb.queues."
+            ) from None
+    else:
+        priority = 30
+
+    def words(key: str) -> tuple[str, ...]:
+        text = _strip_comment(raw.get(key, ""))
+        return tuple(word for word in text.replace(",", " ").split() if word)
+
+    return QueueConfig(
+        name=name,
+        priority=priority,
+        description=raw.get("DESCRIPTION", "").strip(),
+        hosts=words("HOSTS"),
+        users=words("USERS"),
+        qjob_limit=_limit_value(raw.get("QJOB_LIMIT"), "QJOB_LIMIT", name),
+        ujob_limit=_limit_value(raw.get("UJOB_LIMIT"), "UJOB_LIMIT", name),
+        max_jobs=_limit_value(raw.get("MAX_JOBS"), "MAX_JOBS", name),
+        pjob_limit=_limit_value(raw.get("PJOB_LIMIT"), "PJOB_LIMIT", name),
+        hjob_limit=_limit_value(raw.get("HJOB_LIMIT"), "HJOB_LIMIT", name),
+    )
+
+
+def parse_lsb_queues(text: str) -> tuple[QueueConfig, ...]:
+    """The queues defined by an ``lsb.queues`` file's Begin/End blocks.
+
+    Keys other than the honoured subset (``NICE``, ``FAIRSHARE``, load
+    thresholds, and so on) are ignored here: the emulator neither enforces
+    them nor can display them, and real-world files are full of them.
+    """
+    queues: list[QueueConfig] = []
+    seen: set[str] = set()
+    current: dict[str, str] | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lowered = stripped.lower()
+        if lowered == "begin queue":
+            if current is not None:
+                raise LsfError("Missing End Queue in lsb.queues.")
+            current = {}
+            continue
+        if lowered == "end queue":
+            if current is not None:
+                queues.append(_queue_from_raw(current, seen))
+                current = None
+            continue
+        if current is None:
+            continue
+        pair = _key_value(stripped)
+        if pair is not None:
+            current[pair[0]] = pair[1]
+    if current is not None:
+        raise LsfError("Missing End Queue in lsb.queues.")
+    return tuple(queues)
+
+
+def parse_lsb_hosts(text: str) -> tuple[tuple[str, dict[str, str]], ...]:
+    """The rows of an ``lsb.hosts`` Begin Host section, keyed by column name.
+
+    The first non-comment line of the section names the columns; each row's
+    values map onto them in order, and a trailing ``#`` comment is dropped.
+    """
+    rows: list[tuple[str, dict[str, str]]] = []
+    header: list[str] | None = None
+    in_section = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        lowered = stripped.lower()
+        if lowered == "begin host":
+            in_section = True
+            header = None
+            continue
+        if lowered == "end host":
+            in_section = False
+            continue
+        if not in_section or not stripped or stripped.startswith("#"):
+            continue
+        tokens = stripped.split("#", 1)[0].split()
+        if not tokens:
+            continue
+        if header is None:
+            header = tokens
+            continue
+        columns = {
+            header[index]: tokens[index]
+            for index in range(min(len(header), len(tokens)))
+        }
+        if "HOST_NAME" in columns:
+            rows.append((columns["HOST_NAME"], columns))
+    return tuple(rows)
+
+
+def parse_lsb_params(text: str) -> dict[str, str]:
+    """The key/value pairs of an ``lsb.params`` Begin Parameters section."""
+    params: dict[str, str] = {}
+    in_section = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        lowered = stripped.lower()
+        if lowered == "begin parameters":
+            in_section = True
+            continue
+        if lowered == "end parameters":
+            in_section = False
+            continue
+        if not in_section or not stripped or stripped.startswith("#"):
+            continue
+        pair = _key_value(stripped)
+        if pair is not None:
+            params[pair[0]] = _strip_comment(pair[1]).strip()
+    return params
 
 
 def memory_to_mb(value: int | float, unit: str) -> int:
@@ -148,9 +360,24 @@ def load_settings(roots: Roots) -> Settings:
                 f"Cannot read {conf_path}: {exc.strerror or exc}"
             ) from None
 
-    slots = _int_setting(conf, "LSFEM_HOST_SLOTS", os.cpu_count() or 1)
-    if slots <= 0:
-        raise LsfError(f"Invalid LSFEM_HOST_SLOTS value: {slots!r}")
+    params_text = _read_batch_file(roots, "lsb.params")
+    params = parse_lsb_params(params_text) if params_text is not None else {}
+    queues_text = _read_batch_file(roots, "lsb.queues")
+    queues = parse_lsb_queues(queues_text) if queues_text is not None else ()
+    if not queues:
+        queues = (QueueConfig(name=DEFAULT_QUEUE, priority=30),)
+    hosts_text = _read_batch_file(roots, "lsb.hosts")
+    mxj = _mxj_for_host(parse_lsb_hosts(hosts_text) if hosts_text else ())
+    hostname = socket.gethostname()
+
+    if conf.get("LSFEM_HOST_SLOTS", "").strip():
+        slots = _int_setting(conf, "LSFEM_HOST_SLOTS", 0)
+        if slots <= 0:
+            raise LsfError(f"Invalid LSFEM_HOST_SLOTS value: {slots!r}")
+    elif mxj is not None:
+        slots = mxj
+    else:
+        slots = os.cpu_count() or 1
     memory_mb = _int_setting(conf, "LSFEM_HOST_MEMORY_MB", _total_memory_mb())
     if memory_mb <= 0:
         raise LsfError(f"Invalid LSFEM_HOST_MEMORY_MB value: {memory_mb!r}")
@@ -158,14 +385,81 @@ def load_settings(roots: Roots) -> Settings:
     if unit not in _MEMORY_UNITS:
         raise LsfError(f"Invalid LSF_UNIT_FOR_LIMITS value: {unit!r}")
 
+    default_queue = _default_queue(params, queues)
+    interval_key = "LSB_SCHED_INTERVAL"
+    interval_raw = conf.get("LSB_SCHED_INTERVAL", "").strip()
+    if not interval_raw and params.get("MBD_SLEEP_TIME"):
+        interval_key = "MBD_SLEEP_TIME"
+        interval_raw = params["MBD_SLEEP_TIME"]
+
     return Settings(
         cluster_name=conf.get("LSF_CLUSTER_NAME", "lsfem"),
         unit_for_limits=unit,
         stdout_direct=_as_bool("LSB_STDOUT_DIRECT", conf.get("LSB_STDOUT_DIRECT", "Y")),
-        sched_interval=_sched_interval(conf.get("LSB_SCHED_INTERVAL", "1.0")),
-        queues=(QueueConfig(name=DEFAULT_QUEUE, priority=30),),
-        hosts=(HostConfig(name=socket.gethostname(), slots=slots, memory_mb=memory_mb),),
+        sched_interval=_sched_interval(interval_raw or "1.0", interval_key),
+        queues=queues,
+        hosts=(
+            HostConfig(
+                name=hostname, slots=slots, memory_mb=memory_mb, max_jobs=mxj
+            ),
+        ),
+        default_queue=default_queue,
+        params=tuple(params.items()),
     )
+
+
+def _read_batch_file(roots: Roots, name: str) -> str | None:
+    """A batch config file's text, or None when the file does not exist."""
+    path = roots.conf / name
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text()
+    except OSError as exc:
+        raise LsfError(f"Cannot read {path}: {exc.strerror or exc}") from None
+
+
+def _mxj_for_host(
+    rows: tuple[tuple[str, dict[str, str]], ...],
+) -> int | None:
+    """This host's MXJ: its own row wins, then the ``default`` row's.
+
+    Tokens that are not a positive integer (``!``, ``()``, ``-``) mean "no
+    MXJ set" and leave the slot count to the other settings.
+    """
+    hostname = socket.gethostname().lower()
+    chosen: dict[str, str] | None = None
+    fallback: dict[str, str] | None = None
+    for name, columns in rows:
+        if name.lower() == hostname:
+            chosen = columns
+        elif name.lower() == "default":
+            fallback = columns
+    columns = chosen if chosen is not None else fallback
+    if columns is None:
+        return None
+    try:
+        value = int(columns.get("MXJ", ""))
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _default_queue(params: Mapping[str, str], queues: tuple[QueueConfig, ...]) -> str:
+    """The queue ``bsub`` uses without ``-q``, validated against ``queues``."""
+    raw = params.get("DEFAULT_QUEUE", "").split()
+    if raw:
+        default_queue = raw[0]
+    elif any(queue.name == DEFAULT_QUEUE for queue in queues):
+        default_queue = DEFAULT_QUEUE
+    else:
+        default_queue = queues[0].name
+    if not any(queue.name == default_queue for queue in queues):
+        raise LsfError(
+            f"DEFAULT_QUEUE <{default_queue}> in lsb.params does not match"
+            " any queue in lsb.queues."
+        )
+    return default_queue
 
 
 _DEFAULT_CONFIG = """\
@@ -221,13 +515,13 @@ def _as_bool(key: str, raw: str) -> bool:
     return value
 
 
-def _sched_interval(raw: str) -> float:
+def _sched_interval(raw: str, key: str = "LSB_SCHED_INTERVAL") -> float:
     try:
         value = float(raw)
     except ValueError:
-        raise LsfError(f"Invalid LSB_SCHED_INTERVAL value: {raw!r}") from None
+        raise LsfError(f"Invalid {key} value: {raw!r}") from None
     if not math.isfinite(value) or value <= 0:
-        raise LsfError(f"Invalid LSB_SCHED_INTERVAL value: {raw!r}")
+        raise LsfError(f"Invalid {key} value: {raw!r}")
     return value
 
 

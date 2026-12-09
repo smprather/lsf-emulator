@@ -7,7 +7,11 @@ import signal
 import time
 from pathlib import Path
 
+import pytest
+
+from lsfem.client import call
 from lsfem.config import Roots
+from lsfem.errors import LsfError
 from lsfem.store import Store
 
 
@@ -275,7 +279,7 @@ def test_sigterm_stops_the_daemon_and_terminates_its_job(
 def test_version_prints_the_emulator_identity(root_env, run_cli):
     result = run_cli("lsfem.admin", "version")
     assert result.returncode == 0
-    assert result.stdout == "lsfem 0.1.0 (LSF emulator)\n"
+    assert result.stdout == "lsfem 0.2.0 (LSF emulator)\n"
 
 
 def test_restart_starts_a_new_pid(root_env, run_cli):
@@ -291,6 +295,14 @@ def test_restart_starts_a_new_pid(root_env, run_cli):
         _stop(run_cli)
 
 
+def test_unknown_command_tells_the_user_to_restart_an_old_daemon(instance):
+    # A daemon older than the client rejects unknown commands; the client
+    # must name the remedy instead of leaking the protocol error verbatim.
+    root, _cli = instance
+    with pytest.raises(LsfError, match="lsfem daemon restart"):
+        call(Roots.discover(), "no_such_command", autostart=False)
+
+
 def test_config_check_reports_a_bad_value(root_env, run_cli):
     conf = root_env / "conf"
     conf.mkdir(parents=True)
@@ -298,3 +310,16 @@ def test_config_check_reports_a_bad_value(root_env, run_cli):
     result = run_cli("lsfem.admin", "config", "check")
     assert result.returncode == 255
     assert "LSB_SCHED_INTERVAL" in result.stderr
+
+
+@pytest.mark.parametrize("args", [[], ["daemon"], ["config"]])
+def test_help_prints_usage_and_succeeds(root_env, run_cli, args):
+    result = run_cli("lsfem.admin", "--help", *args)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("usage: lsfem")
+
+
+def test_daemon_help_prints_usage(root_env, run_cli):
+    result = run_cli("lsfem.admin", "daemon", "--help")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("usage: lsfem")

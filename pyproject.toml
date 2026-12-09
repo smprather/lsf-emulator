@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lsfem"
-version = "0.1.0"
+version = "0.2.0"
 description = "A local emulator of IBM Spectrum LSF command-line tools"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,19 @@ bsub = "lsfem.cli.bsub:main"
 bjobs = "lsfem.cli.bjobs:main"
 bhist = "lsfem.cli.bhist:main"
 bkill = "lsfem.cli.bkill:main"
+bstop = "lsfem.cli.bstop:main"
+bresume = "lsfem.cli.bresume:main"
+bwait = "lsfem.cli.bwait:main"
+bpeek = "lsfem.cli.bpeek:main"
+bacct = "lsfem.cli.bacct:main"
+bmod = "lsfem.cli.bmod:main"
+bqueues = "lsfem.cli.bqueues:main"
+bhosts = "lsfem.cli.bhosts:main"
+bparams = "lsfem.cli.bparams:main"
+busers = "lsfem.cli.busers:main"
+lsid = "lsfem.cli.lsid:main"
+lsload = "lsfem.cli.lsload:main"
+lshosts = "lsfem.cli.lshosts:main"
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,46 @@
+"""Unit tests for the bacct and bmod parsers and bhist -l."""
+
+import getpass
+
+import pytest
+
+from lsfem.cli.bacct import parse_bacct
+from lsfem.cli.bhist import parse_bhist
+from lsfem.cli.bmod import build_fields, parse_bmod
+from lsfem.errors import LsfError
+
+
+def test_bacct_parse():
+    opts = parse_bacct(["-a", "-l", "-J", "named", "3"])
+    assert opts.ids == ((3, None),)
+    assert opts.user is None
+    assert opts.name == "named"
+    assert opts.long is True
+
+
+def test_bacct_default_user_is_current():
+    assert parse_bacct([]).user == getpass.getuser()
+
+
+def test_bhist_long_flag():
+    assert parse_bhist(["-l", "1"]).long is True
+    assert parse_bhist(["1"]).long is False
+
+
+def test_bmod_parse_and_fields():
+    opts = parse_bmod(["-q", "other", "-n", "2", "-R", "rusage[mem=512M]", "7[1]"])
+    assert opts.ids == ((7, 1),)
+    fields = build_fields(opts.values, "MB")
+    assert fields["queue"] == "other"
+    assert fields["slots"] == 2
+    assert fields["mem_request_mb"] == 512
+
+
+def test_bmod_without_changes_fails():
+    with pytest.raises(LsfError, match="No modification"):
+        parse_bmod(["7"])
+
+
+def test_bmod_bad_slots_fails():
+    with pytest.raises(LsfError, match="Invalid value"):
+        build_fields(parse_bmod(["-n", "0", "7"]).values, "MB")

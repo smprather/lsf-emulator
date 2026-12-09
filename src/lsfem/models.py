@@ -1,7 +1,7 @@
 """The job data model and LSF job-name/array parsing."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import MISSING, dataclass
 
 from .errors import LsfError
 
@@ -59,6 +59,7 @@ class Job:
     reason: str
     cpu_s: float | None = None
     maxrss_kb: int | None = None
+    dependencies: str = ""
 
     def display_id(self) -> str:
         """The ID LSF shows: ``12`` for a job, ``12[4]`` for an array element."""
@@ -68,8 +69,20 @@ class Job:
 
 
 def job_from_dict(data: dict) -> Job:
-    """Rebuild a Job from its JSON form (see ``daemon.job_dict``)."""
-    return Job(**{name: data[name] for name in Job.__dataclass_fields__})
+    """Rebuild a Job from its JSON form (see ``daemon.job_dict``).
+
+    Fields added after the data was written fall back to their defaults, so
+    an older daemon's reply still decodes; a missing required field fails.
+    """
+    values = {}
+    for name, field in Job.__dataclass_fields__.items():
+        if name in data:
+            values[name] = data[name]
+        elif field.default is MISSING:
+            raise KeyError(name)
+        else:
+            values[name] = field.default
+    return Job(**values)
 
 
 def parse_job_name(text: str) -> JobName:

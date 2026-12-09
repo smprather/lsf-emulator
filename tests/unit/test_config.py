@@ -13,6 +13,9 @@ from lsfem.config import (
     load_settings,
     memory_to_mb,
     parse_lsf_conf,
+    parse_lsb_hosts,
+    parse_lsb_params,
+    parse_lsb_queues,
     write_default_config,
 )
 from lsfem.errors import LsfError
@@ -249,3 +252,240 @@ def test_unreadable_lsf_conf_raises_lsf_error(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_text", read_text)
     with pytest.raises(LsfError, match="lsf.conf"):
         load_settings(roots)
+
+
+def test_parse_lsb_queues_reads_a_block():
+    text = (
+        "Begin Queue\n"
+        "QUEUE_NAME = normal\n"
+        "PRIORITY = 30\n"
+        "DESCRIPTION = For normal jobs #1\n"
+        "QJOB_LIMIT = 60 # job limit of the queue\n"
+        "UJOB_LIMIT = 5\n"
+        "USERS = all\n"
+        "HOSTS = all\n"
+        "End Queue\n"
+        "Begin Queue\n"
+        "QUEUE_NAME = long\n"
+        "PRIORITY = 10\n"
+        "MAX_JOBS = 100\n"
+        "End Queue\n"
+    )
+    assert parse_lsb_queues(text) == (
+        QueueConfig(
+            name="normal",
+            priority=30,
+            description="For normal jobs #1",
+            hosts=("all",),
+            users=("all",),
+            qjob_limit=60,
+            ujob_limit=5,
+        ),
+        QueueConfig(name="long", priority=10, max_jobs=100),
+    )
+
+
+def test_parse_lsb_queues_unlimited_limits_mean_none():
+    text = (
+        "Begin Queue\nQUEUE_NAME = q\nQJOB_LIMIT = -\nUJOB_LIMIT = ()\n"
+        "MAX_JOBS = 0\nEnd Queue\n"
+    )
+    (queue,) = parse_lsb_queues(text)
+    assert queue.qjob_limit is None
+    assert queue.ujob_limit is None
+    assert queue.max_jobs is None
+    assert queue.priority == 30
+
+
+def test_parse_lsb_queues_rejects_a_block_without_a_name():
+    with pytest.raises(LsfError, match="QUEUE_NAME"):
+        parse_lsb_queues("Begin Queue\nPRIORITY = 1\nEnd Queue\n")
+
+
+def test_parse_lsb_queues_rejects_duplicate_names():
+    text = (
+        "Begin Queue\nQUEUE_NAME = q\nEnd Queue\n"
+        "Begin Queue\nQUEUE_NAME = q\nEnd Queue\n"
+    )
+    with pytest.raises(LsfError, match="Duplicate queue"):
+        parse_lsb_queues(text)
+
+
+def test_parse_lsb_queues_rejects_an_unterminated_block():
+    with pytest.raises(LsfError, match="End Queue"):
+        parse_lsb_queues("Begin Queue\nQUEUE_NAME = q\n")
+
+
+def test_parse_lsb_queues_rejects_a_bad_limit():
+    text = "Begin Queue\nQUEUE_NAME = q\nQJOB_LIMIT = many\nEnd Queue\n"
+    with pytest.raises(LsfError, match="QJOB_LIMIT"):
+        parse_lsb_queues(text)
+
+
+def test_parse_lsb_hosts_maps_columns_by_the_header_row():
+    text = (
+        "Begin Host\n"
+        "HOST_NAME MXJ JL/U r1m DISPATCH_WINDOW # Keywords\n"
+        f"{socket.gethostname()} 7 - 3.5/4.5 ()\n"
+        "default ! () () ()\n"
+        "End Host\n"
+    )
+    rows = parse_lsb_hosts(text)
+    by_name = dict(rows)
+    assert by_name[socket.gethostname()]["MXJ"] == "7"
+    assert by_name[socket.gethostname()]["JL/U"] == "-"
+    assert by_name["default"]["MXJ"] == "!"
+
+
+def test_parse_lsb_params_strips_comments():
+    text = (
+        "Begin Parameters\n"
+        "DEFAULT_QUEUE = normal idle #default job queue name\n"
+        "MBD_SLEEP_TIME = 10\n"
+        "JOB_ACCEPT_INTERVAL = 1 #interval for any host to accept a job\n"
+        "End Parameters\n"
+    )
+    assert parse_lsb_params(text) == {
+        "DEFAULT_QUEUE": "normal idle",
+        "MBD_SLEEP_TIME": "10",
+        "JOB_ACCEPT_INTERVAL": "1",
+    }
+
+
+def write_files(tmp_path, **files):
+    roots = Roots.discover({"LSFEM_ROOT": str(tmp_path)})
+    roots.ensure()
+    for name, text in files.items():
+        (roots.conf / name).write_text(text)
+    return roots
+
+
+def test_load_settings_reads_lsb_queues(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{
+            "lsb.queues": (
+                "Begin Queue\nQUEUE_NAME = idle\nPRIORITY = 5\n"
+                "UJOB_LIMIT = 2\nEnd Queue\n"
+            )
+        },
+    )
+    settings = load_settings(roots)
+    assert settings.queues == (QueueConfig(name="idle", priority=5, ujob_limit=2),)
+    # No `normal` queue and no DEFAULT_QUEUE: the first queue is the default.
+    assert settings.default_queue == "idle"
+
+
+def test_load_settings_defaults_to_the_normal_queue(tmp_path):
+    settings = load_settings(Roots.discover({"LSFEM_ROOT": str(tmp_path)}))
+    assert settings.default_queue == "normal"
+    assert settings.params == ()
+
+
+def test_load_settings_reads_default_queue_from_lsb_params(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{
+            "lsb.queues": (
+                "Begin Queue\nQUEUE_NAME = normal\nEnd Queue\n"
+                "Begin Queue\nQUEUE_NAME = idle\nEnd Queue\n"
+            ),
+            "lsb.params": "Begin Parameters\nDEFAULT_QUEUE = idle\nEnd Parameters\n",
+        },
+    )
+    settings = load_settings(roots)
+    assert settings.default_queue == "idle"
+    assert settings.params == (("DEFAULT_QUEUE", "idle"),)
+
+
+def test_load_settings_rejects_an_undefined_default_queue(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{
+            "lsb.params": "Begin Parameters\nDEFAULT_QUEUE = ghost\nEnd Parameters\n"
+        },
+    )
+    with pytest.raises(LsfError, match="DEFAULT_QUEUE"):
+        load_settings(roots)
+
+
+def test_load_settings_uses_mbd_sleep_time_for_the_dispatch_interval(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{"lsb.params": "Begin Parameters\nMBD_SLEEP_TIME = 7\nEnd Parameters\n"},
+    )
+    assert load_settings(roots).sched_interval == 7.0
+
+
+def test_load_settings_sched_interval_in_lsf_conf_wins_over_mbd_sleep_time(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{
+            "lsf.conf": "LSB_SCHED_INTERVAL = 0.5\n",
+            "lsb.params": "Begin Parameters\nMBD_SLEEP_TIME = 7\nEnd Parameters\n",
+        },
+    )
+    assert load_settings(roots).sched_interval == 0.5
+
+
+def test_load_settings_reads_mxj_for_this_host(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{
+            "lsb.hosts": (
+                "Begin Host\nHOST_NAME MXJ\n"
+                f"{socket.gethostname()} 9\nEnd Host\n"
+            )
+        },
+    )
+    host = load_settings(roots).host()
+    assert host.slots == 9
+    assert host.max_jobs == 9
+
+
+def test_load_settings_mxj_default_row_applies_to_this_host(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{"lsb.hosts": "Begin Host\nHOST_NAME MXJ\ndefault 6\nEnd Host\n"},
+    )
+    assert load_settings(roots).host().slots == 6
+
+
+def test_parse_lsb_queues_reads_per_processor_and_per_host_limits():
+    text = (
+        "Begin Queue\nQUEUE_NAME = q\nPJOB_LIMIT = 2\nHJOB_LIMIT = 8\nEnd Queue\n"
+    )
+    (queue,) = parse_lsb_queues(text)
+    assert queue.pjob_limit == 2
+    assert queue.hjob_limit == 8
+
+
+def test_queue_allows_user():
+    import getpass
+
+    from lsfem.config import queue_allows_user
+
+    me = getpass.getuser()
+    assert queue_allows_user(QueueConfig(name="q"), me)
+    assert queue_allows_user(QueueConfig(name="q", users=("all",)), me)
+    assert queue_allows_user(QueueConfig(name="q", users=(me,)), me)
+    assert not queue_allows_user(
+        QueueConfig(name="q", users=("someone-else",)), me
+    )
+    assert not queue_allows_user(
+        QueueConfig(name="q", users=("@no-such-group",)), me
+    )
+
+
+def test_load_settings_host_slots_setting_wins_over_mxj(tmp_path):
+    roots = write_files(
+        tmp_path,
+        **{
+            "lsf.conf": "LSFEM_HOST_SLOTS = 3\n",
+            "lsb.hosts": (
+                "Begin Host\nHOST_NAME MXJ\n"
+                f"{socket.gethostname()} 9\nEnd Host\n"
+            ),
+        },
+    )
+    assert load_settings(roots).host().slots == 3

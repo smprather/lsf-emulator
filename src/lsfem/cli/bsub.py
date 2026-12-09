@@ -28,7 +28,10 @@ _MEMORY_SUFFIXES = {
 _MEMORY_RE = re.compile(r"(\d+(?:\.\d+)?)([A-Za-z]*)")
 
 #: Options that take a value; everything else starting with "-" is rejected.
-_VALUE_OPTIONS = {"-J", "-q", "-n", "-R", "-M", "-W", "-o", "-e", "-P", "-i", "-sp"}
+_VALUE_OPTIONS = {
+    "-J", "-q", "-n", "-R", "-M", "-W", "-o", "-e", "-P", "-i", "-sp",
+    "-cwd", "-outdir", "-w",
+}
 #: Options that are flags.
 _FLAG_OPTIONS = {"-K"}
 
@@ -38,7 +41,8 @@ class BsubOptions:
     """Everything one bsub command line said, with defaults filled in."""
 
     job_name: JobName
-    queue: str
+    #: The ``-q`` queue, or None to use the configured default queue.
+    queue: str | None
     slots: int
     mem_request_mb: float
     mem_request_unit: str | None
@@ -52,6 +56,7 @@ class BsubOptions:
     cwd: str
     priority: int
     wait: bool
+    dependencies: str
     command: str | None
     script: str | None
 
@@ -167,9 +172,12 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
         ) from None
     if mem_limit is not None and mem_limit <= 0:
         raise LsfError(f"Invalid value <{values['-M']}> for -M. Job not submitted.")
+    outdir = (
+        os.path.abspath(values["-outdir"]) if "-outdir" in values else None
+    )
     return BsubOptions(
         job_name=parse_job_name(values["-J"]) if "-J" in values else JobName("", None, 0),
-        queue=values.get("-q", "normal"),
+        queue=values.get("-q"),
         slots=_positive_int(values.get("-n", "1"), "-n"),
         mem_request_mb=mem_request,
         mem_request_unit=mem_request_unit,
@@ -179,14 +187,17 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
             _runtime_limit(values["-W"]) if "-W" in values else None
         ),
         project=values.get("-P", "default"),
-        stdout=values.get("-o"),
-        stderr=values.get("-e"),
+        # -outdir supplies the default output and error files; an explicit
+        # -o or -e for the same stream wins.
+        stdout=values.get("-o") or (f"{outdir}/%J.%I.out" if outdir else None),
+        stderr=values.get("-e") or (f"{outdir}/%J.%I.err" if outdir else None),
         stdin=(
             os.path.abspath(values["-i"]) if "-i" in values else None
         ),
-        cwd=os.getcwd(),
+        cwd=os.path.abspath(values["-cwd"]) if "-cwd" in values else os.getcwd(),
         priority=_int(values.get("-sp", "0"), "-sp"),
         wait="-K" in flags,
+        dependencies=values.get("-w", ""),
         command=command,
         script=script,
     )
@@ -247,7 +258,9 @@ def _bsub(argv: list[str]) -> int:
     roots = Roots.discover()
     # LSF interprets memory values in LSF_UNIT_FOR_LIMITS unless they carry
     # their own suffix; the daemon stores megabytes.
-    unit = load_settings(roots).unit_for_limits
+    settings = load_settings(roots)
+    unit = settings.unit_for_limits
+    queue = opts.queue or settings.default_queue
     mem_request_mb = memory_to_mb(opts.mem_request_mb, opts.mem_request_unit or unit)
     mem_limit_mb = (
         memory_to_mb(opts.mem_limit_mb, opts.mem_limit_unit or unit)
@@ -262,7 +275,7 @@ def _bsub(argv: list[str]) -> int:
         name=opts.job_name.name,
         indices=list(opts.job_name.indices) if opts.job_name.indices else None,
         max_running=opts.job_name.max_running,
-        queue=opts.queue,
+        queue=queue,
         slots=opts.slots,
         mem_request_mb=mem_request_mb,
         mem_limit_mb=mem_limit_mb,
@@ -272,11 +285,12 @@ def _bsub(argv: list[str]) -> int:
         stderr=opts.stderr,
         stdin_path=opts.stdin,
         cwd=opts.cwd,
+        dependencies=opts.dependencies,
         priority=opts.priority,
         user=getpass.getuser(),
         env=dict(os.environ),
     )
-    print(f"Job <{result['id']}> is submitted to queue <{opts.queue}>.", flush=True)
+    print(f"Job <{result['id']}> is submitted to queue <{queue}>.", flush=True)
     if not opts.wait:
         return 0
     print("Waiting for dispatch", file=sys.stderr)

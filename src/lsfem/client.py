@@ -35,17 +35,29 @@ def call(
     try:
         with sock:
             return _exchange(sock, message)
+    except LsfError as exc:
+        # An older daemon rejects commands it has never heard of. That is a
+        # version skew, not a user error: say so, and name the way out.
+        if exc.message.startswith("Unknown command:"):
+            raise LsfError(
+                "mbatchd is running an older version and does not understand"
+                f" this request. Restart it with: lsfem daemon restart",
+                exc.exit_code,
+            ) from None
+        raise
     except OSError:
         raise LsfError("mbatchd did not respond.") from None
 
 
 def ensure_daemon(roots: Roots, timeout: float = 10.0) -> None:
     """Start mbatchd if needed and wait until it answers requests."""
-    if daemon.status(roots).running:
-        return
-    # Wait for the socket: the starter holds the startup lock until then, so
-    # concurrent clients cannot spawn a second daemon in the gap.
-    daemon.start(roots)
+    if not daemon.status(roots).running:
+        # The starter holds the startup lock until the socket accepts
+        # connections, so concurrent clients cannot spawn a second daemon.
+        daemon.start(roots)
+    # A pid file alone is not readiness: serve() writes it before the socket
+    # listens, so always wait until the daemon actually answers. Without
+    # this, concurrent first clients race the starter and fail spuriously.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:

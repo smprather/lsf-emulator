@@ -12,7 +12,8 @@ def test_defaults_with_a_plain_command():
     opts = parse_bsub(["sleep", "5"], None)
     assert opts.command == "sleep 5"
     assert opts.script is None
-    assert opts.queue == "normal"
+    # No -q: the queue is resolved from the configured default at submit time.
+    assert opts.queue is None
     assert opts.slots == 1
     assert opts.project == "default"
     assert opts.priority == 0
@@ -130,6 +131,11 @@ def test_runtime_limit_hours_and_minutes():
 
 def test_runtime_limit_zero_means_no_limit():
     assert parse_bsub(["-W", "0", "x"], None).runtime_limit_s is None
+
+
+def test_queue_directive_in_a_script_is_the_queue():
+    opts = parse_bsub([], "#!/bin/sh\n#BSUB -q idle\necho hi\n")
+    assert opts.queue == "idle"
 
 
 def test_malformed_bsub_directive_fails_loudly():

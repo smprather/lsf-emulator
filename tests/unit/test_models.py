@@ -5,6 +5,7 @@ from lsfem.models import (
     PEND,
     Job,
     JobName,
+    job_from_dict,
     parse_job_name,
 )
 
@@ -82,3 +83,21 @@ def test_display_id_for_array_element():
 
 def test_display_id_for_standalone_job():
     assert make_job(id=12, index=0, array_id=None).display_id() == "12"
+
+
+def test_job_from_dict_fills_newer_fields_with_defaults():
+    job = make_job()
+    data = {k: v for k, v in vars(job).items()
+            if k not in ("cpu_s", "maxrss_kb", "dependencies")}
+    rebuilt = job_from_dict(data)
+    assert rebuilt.cpu_s is None
+    assert rebuilt.maxrss_kb is None
+    assert rebuilt.dependencies == ""
+    assert rebuilt.id == job.id
+
+
+def test_job_from_dict_missing_required_field_fails():
+    data = vars(make_job())
+    del data["command"]
+    with pytest.raises(KeyError, match="command"):
+        job_from_dict(data)
