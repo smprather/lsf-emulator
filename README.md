@@ -133,6 +133,8 @@ ignored.
   `%J.%I.out` and `%J.%I.err`. Interactive `bsub -I` is not supported.
 - `bmod` changes pending jobs only; running and finished jobs are reported
   as not modified. `bpeek` prints raw output and error text with no headers.
+- `bjobs -json` emits LSF's `COMMAND`/`JOBS`/`RECORDS` envelope; `-o` selects
+  the record fields, as in LSF (`bjobs -o FMT -json`).
 - The daemon reads its configuration once at startup; restart it to apply
   edits to `lsf.conf` or the batch files. `SSUSP` is displayed and counted
   but never assigned, because one local host has no system-suspend source.

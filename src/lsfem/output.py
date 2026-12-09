@@ -3,7 +3,7 @@
 import json
 import signal
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from collections.abc import Callable, Mapping
 
@@ -70,13 +70,29 @@ def bjobs_custom(jobs: list[Job], fields: list[str], *, host: str) -> str:
     return "\n".join([line([f.upper() for f in fields]), *(line(r) for r in rows)])
 
 
-def bjobs_json(jobs: list[Job]) -> str:
-    """The ``bjobs -json`` output: one JSON object per job element."""
-    return json.dumps(
-        [{**asdict(job), "display_id": job.display_id()} for job in jobs],
-        indent=2,
-        sort_keys=True,
-    )
+#: The fields ``bjobs -json`` shows without an explicit ``-o`` list.
+_BJOBS_DEFAULT_FIELDS = (
+    "JOBID", "USER", "STAT", "QUEUE", "FROM_HOST", "EXEC_HOST", "JOB_NAME", "SUBMIT_TIME",
+)
+
+
+def bjobs_json(jobs: list[Job], fields: list[str] | None = None, *, host: str) -> str:
+    """LSF's ``-json`` envelope: COMMAND/JOBS/RECORDS with the -o fields as keys.
+
+    Without ``-o``, the default bjobs fields appear, as in LSF's own default
+    output format. Record values are the same formatted strings ``-o`` prints.
+    """
+    names = [field.upper() for field in (fields or _BJOBS_DEFAULT_FIELDS)]
+    columns: list[Callable[[Job, str], str]] = []
+    for field in names:
+        column = BJOBS_FIELDS.get(field)
+        if column is None:
+            raise LsfError(f"Unknown output field <{field}>.")
+        columns.append(column)
+    records = [
+        {field: column(job, host) for field, column in zip(names, columns)} for job in jobs
+    ]
+    return json.dumps({"COMMAND": "bjobs", "JOBS": len(jobs), "RECORDS": records}, indent=2)
 
 
 def format_time(ts: float) -> str:

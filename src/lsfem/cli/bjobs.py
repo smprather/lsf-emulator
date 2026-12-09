@@ -76,8 +76,6 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
         else:
             ids.append(token)
         position += 1
-    if as_json and fields is not None:
-        raise LsfError("Options -o and -json cannot be combined.")
     if (as_json or fields is not None) and long:
         raise LsfError("Option -l cannot be combined with -o or -json.")
     return BjobsOptions(
@@ -135,7 +133,10 @@ def _bjobs(argv: list[str]) -> int:
     jobs = [job_from_dict(job) for job in result["jobs"]]
     if opts.json and not jobs:
         # Machine output stays machine-readable even when nothing matched.
-        print("[]")
+        print(bjobs_json(
+            [], list(opts.fields) if opts.fields is not None else None,
+            host=socket.gethostname(),
+        ))
         for job_id, index in missing_job_ids(
             opts.ids, ((job.id, job.index) for job in jobs)
         ):
@@ -146,7 +147,11 @@ def _bjobs(argv: list[str]) -> int:
         return 1
     if jobs:
         if opts.json:
-            print(bjobs_json(jobs))
+            print(bjobs_json(
+                jobs,
+                list(opts.fields) if opts.fields is not None else None,
+                host=socket.gethostname(),
+            ))
         elif opts.fields is not None:
             print(bjobs_custom(jobs, list(opts.fields), host=socket.gethostname()))
         elif opts.long:

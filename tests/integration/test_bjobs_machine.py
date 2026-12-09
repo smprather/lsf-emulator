@@ -46,12 +46,27 @@ def test_bjobs_json_parses(instance):
     result = cli("lsfem.cli.bjobs", "-json", "-J", "probe")
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data[0]["display_id"] == "1"
-    assert data[0]["status"] == RUN
+    assert data["COMMAND"] == "bjobs"
+    assert data["JOBS"] == 1
+    assert data["RECORDS"][0]["JOBID"] == "1"
+    assert data["RECORDS"][0]["STAT"] == RUN
+    assert data["RECORDS"][0]["JOB_NAME"] == "probe"
 
 
-def test_bjobs_json_empty_result_is_an_empty_list(instance):
+def test_bjobs_o_fields_with_json(instance):
+    # Real LSF usage: -o selects the fields, -json formats one RECORDS envelope.
+    root, cli = instance
+    assert cli("lsfem.cli.bsub", "-J", "probe", "sleep", "30").returncode == 0
+    assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
+
+    result = cli("lsfem.cli.bjobs", "-o", "JOBID STAT JOB_NAME", "-json")
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["RECORDS"] == [{"JOBID": "1", "STAT": RUN, "JOB_NAME": "probe"}]
+
+
+def test_bjobs_json_empty_result_is_an_empty_envelope(instance):
     _, cli = instance
     result = cli("lsfem.cli.bjobs", "-json")
     assert result.returncode == 1
-    assert json.loads(result.stdout) == []
+    assert json.loads(result.stdout) == {"COMMAND": "bjobs", "JOBS": 0, "RECORDS": []}

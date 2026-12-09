@@ -72,7 +72,8 @@ current user are shown.
                           JOBID USER JOB_NAME STAT QUEUE FROM_HOST
                           EXEC_HOST PROJECT SUBMIT_TIME START_TIME
                           END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND
-  -json                   JSON output, one object per job element
+  -json                   JSON envelope (COMMAND/JOBS/RECORDS); with -o,
+                          the -o fields become the record keys
   -a                      All users (also -u all)
   -u user                 Jobs of this user
   -J name                 Jobs with this name

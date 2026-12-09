@@ -33,9 +33,11 @@ def test_parse_json_flag():
     assert parse_bjobs(["-json"]).json is True
 
 
-def test_parse_o_and_json_conflict():
-    with pytest.raises(LsfError, match="cannot be combined"):
-        parse_bjobs(["-o", "JOBID", "-json"])
+def test_parse_o_and_json_combine():
+    # Real LSF: -o selects the fields, -json formats them (bjobs -o FMT -json).
+    opts = parse_bjobs(["-o", "JOBID STAT", "-json"])
+    assert opts.json is True
+    assert opts.fields == ("JOBID", "STAT")
 
 
 def test_custom_table_uses_requested_fields_in_order():
@@ -50,8 +52,22 @@ def test_custom_unknown_field_fails_loudly():
         bjobs_custom([make_job()], ["NOSUCH"], host="myhost")
 
 
-def test_json_is_a_list_of_job_objects():
-    data = json.loads(bjobs_json([make_job()]))
-    assert data[0]["display_id"] == "12[3]"
-    assert data[0]["status"] == RUN
-    assert data[0]["name"] == "probe"
+def test_json_envelope_with_requested_fields():
+    data = json.loads(bjobs_json([make_job()], ["JOBID", "STAT", "JOB_NAME"], host="myhost"))
+    assert data["COMMAND"] == "bjobs"
+    assert data["JOBS"] == 1
+    assert data["RECORDS"] == [{"JOBID": "12[3]", "STAT": RUN, "JOB_NAME": "probe"}]
+
+
+def test_json_without_fields_uses_the_default_fields():
+    data = json.loads(bjobs_json([make_job()], host="myhost"))
+    record = data["RECORDS"][0]
+    assert list(record) == [
+        "JOBID", "USER", "STAT", "QUEUE", "FROM_HOST", "EXEC_HOST", "JOB_NAME", "SUBMIT_TIME",
+    ]
+    assert record["JOBID"] == "12[3]" and record["STAT"] == RUN and record["JOB_NAME"] == "probe"
+
+
+def test_json_unknown_field_fails_loudly():
+    with pytest.raises(LsfError, match="Unknown output field"):
+        bjobs_json([make_job()], ["NOSUCH"], host="myhost")
