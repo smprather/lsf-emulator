@@ -1,12 +1,15 @@
 """Integration tests for bsub against a real daemon."""
 
+import grp
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from lsfem.models import DONE, EXIT
+import pytest
+
+from lsfem.models import DONE, EXIT, PEND
 from lsfem.store import Store
 
 
@@ -206,3 +209,61 @@ def test_bsub_k_of_a_job_killed_while_pending_exits_126(instance):
             proc.kill()
             proc.wait()
     assert proc.returncode == 126, stderr
+
+
+@pytest.fixture
+def one_slot(root_env, run_cli, start_instance):
+    conf = root_env / "conf"
+    conf.mkdir(parents=True, exist_ok=True)
+    (conf / "lsf.conf").write_text(
+        "LSFEM_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n"
+    )
+    start_instance()
+    return root_env, run_cli
+
+
+def test_sp_orders_dispatch_of_pending_jobs(one_slot):
+    root, cli = one_slot
+    order = root / "order.txt"
+    assert cli("lsfem.cli.bsub", "sleep", "30").returncode == 0
+    assert cli("lsfem.cli.bsub", "-sp", "0", f"echo low >> {order}").returncode == 0
+    assert cli("lsfem.cli.bsub", "-sp", "10", f"echo high >> {order}").returncode == 0
+    assert wait_until(lambda: job_of(root, 3).status == PEND) is not None
+
+    assert cli("lsfem.cli.bkill", "1").returncode == 0
+    assert wait_until(
+        lambda: order.exists() and len(order.read_text().splitlines()) == 2
+    )
+    assert order.read_text().splitlines() == ["high", "low"]
+
+
+def test_rusage_mem_above_the_host_total_holds_the_job_pending(instance):
+    root, cli = instance
+    result = cli("lsfem.cli.bsub", "-R", "rusage[mem=999999]", "sleep", "5")
+    assert result.returncode == 0, result.stderr
+    assert wait_until(lambda: job_of(root, 1).status == PEND) is not None
+
+    shown = cli("lsfem.cli.bjobs", "-l", "1")
+    assert "Not enough memory." in shown.stdout
+
+
+def test_stdin_file_is_the_jobs_input(instance):
+    root, cli = instance
+    source = root / "in.txt"
+    source.write_text("from the input file\n")
+    target = root / "out.txt"
+    result = cli("lsfem.cli.bsub", "-i", str(source), f"cat > {target}")
+    assert result.returncode == 0, result.stderr
+    assert wait_finished(root, 1) is not None
+    assert target.read_text() == "from the input file\n"
+
+
+def test_output_pattern_expands_the_primary_group(instance):
+    root, cli = instance
+    group = grp.getgrgid(os.getgid()).gr_name
+    result = cli(
+        "lsfem.cli.bsub", "-o", str(root / "%G-%J.out"), "echo", "hi",
+    )
+    assert result.returncode == 0, result.stderr
+    assert wait_until((root / f"{group}-1.out").exists)
+    assert (root / f"{group}-1.out").read_text() == "hi\n"
