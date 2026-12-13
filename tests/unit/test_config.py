@@ -7,7 +7,6 @@ import pytest
 
 from lsf_emulator.config import (
     DEFAULT_QUEUE,
-    HostConfig,
     QueueConfig,
     Roots,
     load_settings,
@@ -142,9 +141,10 @@ def test_load_settings_reads_lsf_conf(tmp_path):
     assert settings.unit_for_limits == "GB"
     assert settings.stdout_direct is False
     assert settings.sched_interval == 0.5
-    assert settings.hosts == (
-        HostConfig(name=socket.gethostname(), slots=3, memory_mb=2048),
-    )
+    host, = settings.hosts
+    assert (host.name, host.slots, host.memory_mb) == (socket.gethostname(), 3, 2048)
+    assert host.host_type == (os.uname().machine.upper() or "X86_64")
+    assert host.ncpus == (os.cpu_count() or 1)
 
 
 def test_load_settings_ignores_unknown_keys(tmp_path):

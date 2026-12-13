@@ -4,7 +4,10 @@ import grp
 import hashlib
 import math
 import os
+import platform
 import pwd
+import re
+import shlex
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -36,10 +39,9 @@ class Roots:
         return cls(root=root, conf=conf, work=root / "work", log=root / "log")
 
     def ensure(self) -> None:
-        """Create the instance directories, private to the owner (mode 0700)."""
+        """Create missing instance directories with owner-only permissions."""
         for directory in (self.root, self.conf, self.work, self.log):
-            directory.mkdir(parents=True, exist_ok=True)
-            os.chmod(directory, 0o700)
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def socket_path(self) -> Path:
         """The daemon socket, falling back to /tmp when the path is too long."""
@@ -111,6 +113,13 @@ class HostConfig:
     slots: int
     memory_mb: int
     max_jobs: int | None = None
+    host_type: str = ""
+    model: str = "-"
+    ncpus: int = 1
+    osrel: int = 0
+    resources: tuple[str, ...] = ()
+    emulated: bool = False
+    hidden_paths: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -296,7 +305,7 @@ def parse_lsb_hosts(text: str) -> tuple[tuple[str, dict[str, str]], ...]:
             continue
         if not in_section or not stripped or stripped.startswith("#"):
             continue
-        tokens = stripped.split("#", 1)[0].split()
+        tokens = re.findall(r"\([^()]*\)|\S+", stripped.split("#", 1)[0])
         if not tokens:
             continue
         if header is None:
@@ -367,7 +376,8 @@ def load_settings(roots: Roots) -> Settings:
     if not queues:
         queues = (QueueConfig(name=DEFAULT_QUEUE, priority=30),)
     hosts_text = _read_batch_file(roots, "lsb.hosts")
-    mxj = _mxj_for_host(parse_lsb_hosts(hosts_text) if hosts_text else ())
+    host_rows = parse_lsb_hosts(hosts_text) if hosts_text else ()
+    mxj = _mxj_for_host(host_rows)
     hostname = socket.gethostname()
 
     if conf.get("LSF_EMULATOR_HOST_SLOTS", "").strip():
@@ -398,11 +408,7 @@ def load_settings(roots: Roots) -> Settings:
         stdout_direct=_as_bool("LSB_STDOUT_DIRECT", conf.get("LSB_STDOUT_DIRECT", "Y")),
         sched_interval=_sched_interval(interval_raw or "1.0", interval_key),
         queues=queues,
-        hosts=(
-            HostConfig(
-                name=hostname, slots=slots, memory_mb=memory_mb, max_jobs=mxj
-            ),
-        ),
+        hosts=_configured_hosts(host_rows, hostname, slots, memory_mb, mxj),
         default_queue=default_queue,
         params=tuple(params.items()),
     )
@@ -427,22 +433,90 @@ def _mxj_for_host(
     Tokens that are not a positive integer (``!``, ``()``, ``-``) mean "no
     MXJ set" and leave the slot count to the other settings.
     """
-    hostname = socket.gethostname().lower()
-    chosen: dict[str, str] | None = None
-    fallback: dict[str, str] | None = None
-    for name, columns in rows:
-        if name.lower() == hostname:
-            chosen = columns
-        elif name.lower() == "default":
-            fallback = columns
-    columns = chosen if chosen is not None else fallback
-    if columns is None:
-        return None
+    columns = _host_columns(rows, socket.gethostname())
     try:
         value = int(columns.get("MXJ", ""))
     except ValueError:
         return None
     return value if value > 0 else None
+
+
+def _host_columns(
+    rows: tuple[tuple[str, dict[str, str]], ...], hostname: str,
+) -> dict[str, str]:
+    chosen: dict[str, str] | None = None
+    fallback: dict[str, str] | None = None
+    for name, columns in rows:
+        if name.lower() == hostname.lower():
+            chosen = columns
+        elif name.lower() == "default":
+            fallback = columns
+    return chosen if chosen is not None else (fallback or {})
+
+
+def _configured_hosts(
+    rows: tuple[tuple[str, dict[str, str]], ...],
+    hostname: str, slots: int, memory_mb: int, mxj: int | None,
+) -> tuple[HostConfig, ...]:
+    try:
+        osrel = int(platform.freedesktop_os_release().get("VERSION_ID", "0").split(".")[0])
+    except (OSError, ValueError):
+        osrel = 0
+    default_type = platform.machine().upper() or "X86_64"
+
+    def value(columns: dict[str, str], key: str, default: str) -> str:
+        raw = columns.get(key, "")
+        return default if raw in ("", "!", "-", "()") else raw
+
+    def words(columns: dict[str, str], key: str) -> tuple[str, ...]:
+        try:
+            return tuple(shlex.split(value(columns, key, "").removeprefix("(").removesuffix(")")))
+        except ValueError:
+            raise LsfError(f"Invalid {key} in lsb.hosts.") from None
+
+    def number(columns: dict[str, str], key: str, default: int, minimum: int = 1) -> int:
+        try:
+            result = int(value(columns, key, str(default)))
+        except ValueError:
+            result = -1
+        if result < minimum:
+            raise LsfError(f"Invalid {key} in lsb.hosts.")
+        return result
+
+    def build(name: str, columns: dict[str, str], host_slots: int,
+              max_jobs: int | None, emulated: bool) -> HostConfig:
+        hidden = []
+        for raw in words(columns, "HIDDEN_PATHS") if emulated else ():
+            path = Path(raw)
+            if not path.is_absolute() or path == Path("/") or not path.is_dir():
+                raise LsfError(f"Host <{name}> needs an absolute directory for HIDDEN_PATHS: {raw}")
+            resolved = path.resolve()
+            if resolved == Path("/"):
+                raise LsfError(f"Host <{name}> cannot hide the filesystem root.")
+            hidden.append(resolved)
+        cpu_count = host_slots if emulated else (os.cpu_count() or 1)
+        return HostConfig(
+            name, host_slots, number(columns, "MAXMEM", memory_mb), max_jobs,
+            host_type=value(columns, "TYPE", default_type), model=value(columns, "MODEL", "-"),
+            ncpus=number(columns, "NCPUS", cpu_count), osrel=number(columns, "OSREL", osrel, 0),
+            resources=words(columns, "RESOURCES"), emulated=emulated,
+            hidden_paths=tuple(sorted(set(hidden), key=lambda path: (len(path.parts), path))),
+        )
+
+    local_columns = _host_columns(rows, hostname)
+    hosts = [build(hostname, local_columns, slots, mxj, False)]
+    names = {hostname.lower()}
+    for name, columns in rows:
+        if not _as_bool("EMULATED", value(columns, "EMULATED", "N")):
+            continue
+        if name.lower() in names or name.lower() == "default":
+            raise LsfError(f"Duplicate or reserved emulated host name <{name}>.")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,63}", name):
+            raise LsfError(f"Invalid emulated host name <{name}>.")
+        host_slots = number(columns, "MXJ", slots)
+        hosts.append(build(name, columns, host_slots, host_slots, True))
+        names.add(name.lower())
+    return tuple(hosts)
 
 
 def _default_queue(params: Mapping[str, str], queues: tuple[QueueConfig, ...]) -> str:
@@ -467,7 +541,8 @@ _DEFAULT_CONFIG = """\
 LSF_CLUSTER_NAME = lsf-emulator
 LSF_UNIT_FOR_LIMITS = MB
 LSB_STDOUT_DIRECT = Y
-LSB_SCHED_INTERVAL = 1.0
+# Override MBD_SLEEP_TIME (or the one-second default) if needed.
+# LSB_SCHED_INTERVAL = 1.0
 
 # Override the detected host resources if needed.
 # LSF_EMULATOR_HOST_SLOTS = 4

@@ -1,6 +1,6 @@
 # lsf-emulator
 
-A local, single-host emulator of IBM Spectrum LSF's batch command-line tools.
+A local emulator of IBM Spectrum LSF's batch command-line tools.
 Software that submits to LSF can be exercised end to end on a development
 machine: the commands behave like LSF's, but jobs run as ordinary local
 processes.
@@ -36,8 +36,8 @@ The first command starts the background daemon (`mbatchd`) automatically;
 
 ## How it works
 
-A background daemon owns all state in SQLite and schedules jobs onto one
-local host; the CLI commands are thin clients over a Unix socket. Each job
+A background daemon owns all state in SQLite and schedules jobs on the local
+machine. The CLI commands connect over a Unix socket. Each job
 runs as a shell process in its own process group, with LSF's environment
 variables set (`LSB_JOBID`, `LSB_JOBINDEX`, `LSB_JOBNAME`, `LSB_QUEUE`,
 `LSB_HOSTS`, ...), file patterns expanded (`%J`, `%I`, `%P`, `%U`, `%G`), and
@@ -47,7 +47,7 @@ its state transitions recorded for `bhist`.
 $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
   conf/lsf.conf              settings (generated on first use)
   conf/lsb.queues            queue definitions (optional)
-  conf/lsb.hosts             host slot counts (optional)
+  conf/lsb.hosts             host resources and emulated hosts (optional)
   conf/lsb.params            cluster parameters (optional)
   work/mbatchd.sock          Unix socket
   work/state.db              SQLite job state
@@ -59,8 +59,8 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 
 | Command | Supported |
 |---------|-----------|
-| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (`rusage[mem=N]` with optional `K/M/G/T/P/E/Z` units, `span[hosts=1]`), `-M` (same memory units), `-W`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`, `-e`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue |
-| `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-o` (custom fields: `JOBID USER JOB_NAME STAT QUEUE FROM_HOST EXEC_HOST PROJECT SUBMIT_TIME START_TIME END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND`), `-json`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
+| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (see resource requirements below), `-M` (memory limit with optional `K/M/G/T/P/E/Z` units), `-W`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`, `-e`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue |
+| `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-o` (custom fields: `JOBID USER JOB_NAME STAT QUEUE FROM_HOST EXEC_HOST PROJECT SUBMIT_TIME START_TIME END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND PEND_REASON COMBINED_RESREQ`), `-json`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
 | `bhist` | job IDs, `-l`, `-a`, `-u`, `-V`; window from `LSB_BHIST_HOURS` (default one week) |
 | `bkill` | job IDs (including `0` for all your jobs), `-J`, `-q`, `-u`, `-p`, `-r`, `-s` |
 | `bstop` | job IDs, `-J`, `-q`, `-u`; pending jobs become PSUSP, running jobs USUSP |
@@ -81,7 +81,8 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 Queues are defined in `lsb.queues` (`Begin Queue` blocks: `QUEUE_NAME`,
 `PRIORITY`, `DESCRIPTION`, `HOSTS`, `USERS`, `QJOB_LIMIT`, `UJOB_LIMIT`,
 `MAX_JOBS`, `PJOB_LIMIT`, `HJOB_LIMIT`; `-`, `()` and `0` limits mean no
-limit). `QJOB_LIMIT` and `UJOB_LIMIT` hold jobs pending once reached, and a
+limit). `QJOB_LIMIT` caps slots across a queue. `UJOB_LIMIT` caps each user's
+slots within that queue. A
 queue's `USERS` list (`all`, a user name, or `@group` for the user's primary
 group) decides who may submit to it. `lsb.params` supplies `DEFAULT_QUEUE`
 (the queue `bsub` uses without `-q`) and `MBD_SLEEP_TIME` (the dispatch
@@ -93,6 +94,42 @@ CPU.
 
 Unsupported options fail loudly with an error; they are never silently
 ignored.
+
+## Resource requirements
+
+`bsub -R 'select[type==X86_64 && ncpus>=2] span[hosts=1] rusage[mem=512M]' true`
+selects eligible hosts and requests memory. `select` supports parentheses,
+`&&`, `||`, `!`, and comparisons using `=`, `==`, `!=`, `<`, `<=`,
+`>`, and `>=`. Compare `type` and `model` as strings, and `ncpus`, `maxmem`
+(in MB), and `osrel` (the major OS version) as numbers. Use a configured
+boolean resource as a bare name. Jobs without an eligible host stay pending.
+`bjobs -o 'jobid stat pend_reason combined_resreq'` shows the selection and
+its pending reason. `order` and `same` sections are accepted for compatibility
+and have no scheduling effect.
+
+## Emulated execution hosts
+
+Add rows marked `EMULATED=Y` to `lsb.hosts` to give jobs distinct hostnames
+and filesystem views. The regular host acts as the submit host. Queues use
+the emulated hosts by default. Set a queue's `HOSTS` to select specific hosts
+or explicitly include the real hostname.
+
+```text
+Begin Host
+HOST_NAME MXJ EMULATED TYPE    NCPUS MAXMEM RESOURCES       HIDDEN_PATHS
+exec01    4   Y        X86_64  4     8192   (fast_scratch)  (/tmp/local /data/submit-only)
+exec02    2   Y        X86_64  2     4096   ()              ()
+End Host
+```
+
+The listed hidden directories must exist and use absolute paths. The
+execution host sees empty, read-only mounts at those paths. Files written
+elsewhere are visible on the real filesystem and owned by the submitting
+user. `TYPE`, `MODEL`, `NCPUS`, `MAXMEM`, `OSREL`, and `RESOURCES` are optional
+selection attributes. `MXJ` controls the number of available job slots.
+
+Emulated hosts require the Linux `unshare` executable and unprivileged user,
+mount, and UTS namespaces. The daemon checks this configuration at startup.
 
 ## Environment variables
 
@@ -108,20 +145,17 @@ ignored.
 
 ## Differences from real LSF
 
-- One host only: `span[hosts=1]` is trivially satisfied, and any other span
-  is rejected.
+- Each job runs on one host. `span[hosts=1]` is supported.
 - CPU slots are accounted, not partitioned; memory requests are accounted,
   and `-M` is enforced with `ulimit -v`.
-- Output is written directly to `-o`/`-e` files by default
-  (`LSB_STDOUT_DIRECT=Y`); with `N` it is buffered and copied when the job
-  finishes. Without `-o`/`-e`, output goes to the job spool directory, not
-  to mail.
+- The emulator appends to `-o`/`-e` files as the job runs by default
+  (`LSB_STDOUT_DIRECT=Y`). With `N`, it appends buffered output when the
+  job finishes. The per-job spool serves `bpeek` in both modes.
 - `-W` is accepted and enforced, but only whole minutes (LSF's
   `[hour:]minute`).
-- Queue `HOSTS`, `MAX_JOBS`, `PJOB_LIMIT` and `HJOB_LIMIT` are parsed and
-  shown by `bqueues` but not enforced; only `QJOB_LIMIT`, `UJOB_LIMIT` and
-  `USERS` bite. In `lsb.hosts` only the `MXJ` of this host's row (or the
-  `default` row) is honoured; host types and groups are ignored.
+- The emulator enforces `QJOB_LIMIT`, `UJOB_LIMIT` and `USERS`, and applies
+  `HOSTS` when emulated hosts are configured. `bqueues` also displays
+  `MAX_JOBS`, `PJOB_LIMIT`, and `HJOB_LIMIT`.
 - `lsload` reads the local machine: the 1-minute load average stands in for
   `r15s`, utilisation is derived from load, and `pg`, `ls` and `io` read as
   zero. `busers` shows `-` for `JL/P` and `MAX` (there is no `lsb.users`),

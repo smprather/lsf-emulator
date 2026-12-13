@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     cpu_s REAL,
     maxrss_kb INTEGER,
     dependencies TEXT NOT NULL DEFAULT '',
+    resource_requirement TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (id, idx)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -110,6 +111,7 @@ _JOB_FIELDS = (
     "cpu_s",
     "maxrss_kb",
     "dependencies",
+    "resource_requirement",
 )
 _SELECT_JOB = f"SELECT {', '.join(_JOB_FIELDS)} FROM jobs"
 _INSERT_JOB = (
@@ -168,6 +170,7 @@ def _job_values(job: Job) -> tuple:
         job.cpu_s,
         job.maxrss_kb,
         job.dependencies,
+        job.resource_requirement,
     )
 
 
@@ -204,6 +207,7 @@ class Store:
                 ("cpu_s", "REAL"),
                 ("maxrss_kb", "INTEGER"),
                 ("dependencies", "TEXT NOT NULL DEFAULT ''"),
+                ("resource_requirement", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if column not in columns:
                     self._conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
@@ -236,16 +240,37 @@ class Store:
         submit_time: float,
     ) -> None:
         with self._lock, self._conn:
-            self._conn.execute(
-                "INSERT INTO arrays (id, name, indices, max_running, submit_time)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (array_id, name, json.dumps(list(indices)), max_running, submit_time),
-            )
+            self._insert_array(array_id, name, indices, max_running, submit_time)
 
     def add_job(self, job: Job) -> None:
         with self._lock, self._conn:
-            self._conn.execute(_INSERT_JOB, _job_values(job))
-            self._insert_event(job.id, job.index, job.submit_time, job.status, job.reason)
+            self._insert_job(job)
+
+    def add_submission(self, jobs: list[Job], max_running: int) -> None:
+        """Publish an entire submission to readers in one transaction."""
+        first = jobs[0]
+        with self._lock, self._conn:
+            if first.array_id is not None:
+                self._insert_array(
+                    first.array_id, first.name, tuple(job.index for job in jobs),
+                    max_running, first.submit_time,
+                )
+            for job in jobs:
+                self._insert_job(job)
+
+    def _insert_array(
+        self, array_id: int, name: str, indices: tuple[int, ...],
+        max_running: int, submit_time: float,
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO arrays (id, name, indices, max_running, submit_time)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (array_id, name, json.dumps(indices), max_running, submit_time),
+        )
+
+    def _insert_job(self, job: Job) -> None:
+        self._conn.execute(_INSERT_JOB, _job_values(job))
+        self._insert_event(job.id, job.index, job.submit_time, job.status, job.reason)
 
     def get_job(self, job_id: int, index: int = 0) -> Job | None:
         with self._lock:
@@ -272,18 +297,6 @@ class Store:
     ) -> list[Job]:
         clauses: list[str] = []
         params: list[object] = []
-        if ids is not None:
-            if not ids:
-                return []
-            matches = []
-            for job_id, index in ids:
-                if index is None:
-                    matches.append("id = ?")
-                    params.append(job_id)
-                else:
-                    matches.append("(id = ? AND idx = ?)")
-                    params.extend((job_id, index))
-            clauses.append("(" + " OR ".join(matches) + ")")
         if user is not None:
             clauses.append("user = ?")
             params.append(user)
@@ -296,12 +309,38 @@ class Store:
             placeholders = ", ".join("?" for _ in statuses)
             clauses.append(f"status IN ({placeholders})")
             params.extend(statuses)
-        query = _SELECT_JOB
-        if clauses:
-            query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY id, idx"
+        if ids is None:
+            query = _SELECT_JOB
+            if clauses:
+                query += " WHERE " + " AND ".join(clauses)
+            with self._lock:
+                rows = self._conn.execute(query + " ORDER BY id, idx", params).fetchall()
+            return [_job_from_row(row) for row in rows]
+
+        # Batch selectors so neither SQLite's expression depth nor its
+        # bound-variable limit constrains the size of an array selection.
+        selectors = list(dict.fromkeys(ids))
+        whole_ids = {job_id for job_id, index in selectors if index is None}
+        selectors = [
+            (job_id, index) for job_id, index in selectors
+            if index is None or job_id not in whole_ids
+        ]
+        rows = []
         with self._lock:
-            rows = self._conn.execute(query, params).fetchall()
+            for offset in range(0, len(selectors), 400):
+                matches = []
+                key_params: list[int] = []
+                for job_id, index in selectors[offset:offset + 400]:
+                    key_params.append(job_id)
+                    if index is None:
+                        matches.append("id = ?")
+                    else:
+                        matches.append("(id = ? AND idx = ?)")
+                        key_params.append(index)
+                where = [*clauses, "(" + " OR ".join(matches) + ")"]
+                query = _SELECT_JOB + " WHERE " + " AND ".join(where)
+                rows.extend(self._conn.execute(query, params + key_params).fetchall())
+        rows.sort(key=lambda row: (row["id"], row["idx"]))
         return [_job_from_row(row) for row in rows]
 
     def pending_jobs(self) -> list[Job]:
@@ -405,7 +444,7 @@ class Store:
         (
             "name", "queue", "slots", "mem_request_mb", "mem_limit_mb",
             "runtime_limit_s", "stdout_path", "stderr_path", "stdin_path",
-            "project", "priority", "dependencies",
+            "project", "priority", "dependencies", "resource_requirement",
         )
     )
 

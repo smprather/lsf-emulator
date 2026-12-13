@@ -43,7 +43,8 @@ directives in a job script read from standard input.
                           array, %max caps concurrently running elements
   -q queue                Queue (default: the configured default queue)
   -n slots                Number of CPU slots requested (default 1)
-  -R "rusage[mem=N]"      Memory request; "span[hosts=1]" is also accepted
+  -R "select[...] rusage[mem=N] span[hosts=1]"
+                         Host selection, memory request and single-host span
   -M limit                Hard memory limit (enforced with ulimit -v)
   -W [hour:]minute        Runtime limit
   -w expression           Dependency: done(id), ended(id) or exit(id,N),
@@ -72,6 +73,7 @@ current user are shown.
                           JOBID USER JOB_NAME STAT QUEUE FROM_HOST
                           EXEC_HOST PROJECT SUBMIT_TIME START_TIME
                           END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND
+                          PEND_REASON COMBINED_RESREQ
   -json                   JSON envelope (COMMAND/JOBS/RECORDS); with -o,
                           the -o fields become the record keys
   -a                      All users (also -u all)
