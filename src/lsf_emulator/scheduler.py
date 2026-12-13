@@ -6,11 +6,12 @@ it snapshots of jobs and configuration and acts on the result.
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .config import HostConfig, QueueConfig
 from .errors import LsfError
 from .models import DONE, FINISHED, RUN, SSUSP, USUSP, Job
+from .resources import selection
 
 # A job in any of these states still holds its slots and memory: LSF keeps a
 # suspended job's resources until it finishes or is killed.
@@ -21,40 +22,44 @@ _OCCUPYING = frozenset((RUN, USUSP, SSUSP))
 class Capacity:
     """What is left on a host for new jobs.
 
-    ``jobs_by_queue`` and ``jobs_by_user`` are running job counts for
-    ``QJOB_LIMIT``/``UJOB_LIMIT``, and ``elements_by_array`` counts running
-    array elements for ``%M``. They are job counts, not slot totals.
+    Queue and queue/user slot counts and array element counts are shared
+    across all hosts. Free slots and memory belong to the individual host.
     """
 
     free_slots: int
     free_memory_mb: int
-    jobs_by_queue: dict[str, int]
-    jobs_by_user: dict[str, int]
+    slots_by_queue: dict[str, int]
+    slots_by_queue_user: dict[tuple[str, str], int]
     elements_by_array: dict[int, int]
 
 
 def capacity(host: HostConfig, running: list[Job]) -> Capacity:
-    """The resources and job counts ``running`` leaves on ``host``.
-
-    Jobs in RUN, USUSP or SSUSP hold their slots and memory; anything else in
-    the list (for example a PEND job) is ignored.
-    """
+    """Account for the running and suspended jobs on this host and cluster."""
     active = [job for job in running if job.status in _OCCUPYING]
-    jobs_by_queue: dict[str, int] = {}
-    jobs_by_user: dict[str, int] = {}
+    local_jobs = [job for job in active if job.exec_host in (None, host.name)]
+    slots_by_queue: dict[str, int] = {}
+    slots_by_queue_user: dict[tuple[str, str], int] = {}
     elements_by_array: dict[int, int] = {}
     for job in active:
-        jobs_by_queue[job.queue] = jobs_by_queue.get(job.queue, 0) + 1
-        jobs_by_user[job.user] = jobs_by_user.get(job.user, 0) + 1
-        if job.array_id is not None:
-            elements_by_array[job.array_id] = elements_by_array.get(job.array_id, 0) + 1
+        _reserve(job, slots_by_queue, slots_by_queue_user, elements_by_array)
     return Capacity(
-        free_slots=host.slots - sum(job.slots for job in active),
-        free_memory_mb=host.memory_mb - sum(job.mem_request_mb for job in active),
-        jobs_by_queue=jobs_by_queue,
-        jobs_by_user=jobs_by_user,
+        free_slots=host.slots - sum(job.slots for job in local_jobs),
+        free_memory_mb=host.memory_mb - sum(job.mem_request_mb for job in local_jobs),
+        slots_by_queue=slots_by_queue,
+        slots_by_queue_user=slots_by_queue_user,
         elements_by_array=elements_by_array,
     )
+
+
+def _reserve(
+    job: Job, slots_by_queue: dict[str, int], slots_by_queue_user: dict[tuple[str, str], int],
+    elements_by_array: dict[int, int],
+) -> None:
+    key = (job.queue, job.user)
+    slots_by_queue[job.queue] = slots_by_queue.get(job.queue, 0) + job.slots
+    slots_by_queue_user[key] = slots_by_queue_user.get(key, 0) + job.slots
+    if job.array_id is not None:
+        elements_by_array[job.array_id] = elements_by_array.get(job.array_id, 0) + 1
 
 
 def dispatch_order(pending: list[Job], queues: dict[str, QueueConfig]) -> list[Job]:
@@ -103,10 +108,10 @@ def pending_reason(
         return "Not enough memory"
     queue = queues.get(job.queue)
     if queue is not None and queue.qjob_limit is not None:
-        if cap.jobs_by_queue.get(job.queue, 0) >= queue.qjob_limit:
+        if cap.slots_by_queue.get(job.queue, 0) + job.slots > queue.qjob_limit:
             return "Queue job limit reached"
     if queue is not None and queue.ujob_limit is not None:
-        if cap.jobs_by_user.get(job.user, 0) >= queue.ujob_limit:
+        if cap.slots_by_queue_user.get((job.queue, job.user), 0) + job.slots > queue.ujob_limit:
             return "User job limit reached"
     if job.array_id is not None and array_max_running is not None:
         limit = array_max_running.get(job.array_id, 0)
@@ -123,38 +128,74 @@ def choose(
     array_max_running: Mapping[int, int] | None = None,
     jobs_by_id: Mapping[int, list[Job]] | None = None,
 ) -> list[Job]:
-    """The jobs to start now, in dispatch order.
+    """The jobs to start now on one host, in dispatch order."""
+    planned, _ = _plan(
+        pending, {None: cap}, queues,
+        array_max_running=array_max_running, jobs_by_id=jobs_by_id,
+    )
+    return [job for job, _ in planned]
 
-    Walks :func:`dispatch_order`, skips jobs that do not fit, and reserves each
-    chosen job's slots, memory and job counts before considering the next one.
-    """
-    free_slots = cap.free_slots
-    free_memory_mb = cap.free_memory_mb
-    jobs_by_queue = dict(cap.jobs_by_queue)
-    jobs_by_user = dict(cap.jobs_by_user)
-    elements_by_array = dict(cap.elements_by_array)
-    chosen: list[Job] = []
+
+def placements(
+    pending: list[Job], hosts: tuple[HostConfig, ...], running: list[Job],
+    queues: dict[str, QueueConfig], *, array_max_running: Mapping[int, int],
+    jobs_by_id: Mapping[int, list[Job]],
+) -> tuple[list[tuple[Job, HostConfig]], list[tuple[Job, str]]]:
+    """Choose execution hosts in configured order and explain pending jobs."""
+    planned, waiting = _plan(
+        pending, {host: capacity(host, running) for host in hosts}, queues,
+        array_max_running=array_max_running, jobs_by_id=jobs_by_id,
+    )
+    return [(job, host) for job, host in planned if host is not None], waiting
+
+
+def _plan(
+    pending: list[Job], capacities: dict[HostConfig | None, Capacity],
+    queues: dict[str, QueueConfig], *, array_max_running: Mapping[int, int] | None,
+    jobs_by_id: Mapping[int, list[Job]] | None,
+) -> tuple[list[tuple[Job, HostConfig | None]], list[tuple[Job, str]]]:
+    first = next(iter(capacities.values()))
+    slots_by_queue = dict(first.slots_by_queue)
+    slots_by_queue_user = dict(first.slots_by_queue_user)
+    elements_by_array = dict(first.elements_by_array)
+    capacities = {
+        host: replace(cap, slots_by_queue=slots_by_queue,
+                      slots_by_queue_user=slots_by_queue_user, elements_by_array=elements_by_array)
+        for host, cap in capacities.items()
+    }
+    restrict_hosts = any(host and host.emulated for host in capacities)
+    planned = []
+    waiting = []
     for job in dispatch_order(pending, queues):
-        current = Capacity(
-            free_slots=free_slots,
-            free_memory_mb=free_memory_mb,
-            jobs_by_queue=jobs_by_queue,
-            jobs_by_user=jobs_by_user,
-            elements_by_array=elements_by_array,
-        )
-        if pending_reason(
-            job, current, queues,
-            array_max_running=array_max_running, jobs_by_id=jobs_by_id,
-        ):
-            continue
-        chosen.append(job)
-        free_slots -= job.slots
-        free_memory_mb -= job.mem_request_mb
-        jobs_by_queue[job.queue] = jobs_by_queue.get(job.queue, 0) + 1
-        jobs_by_user[job.user] = jobs_by_user.get(job.user, 0) + 1
-        if job.array_id is not None:
-            elements_by_array[job.array_id] = elements_by_array.get(job.array_id, 0) + 1
-    return chosen
+        queue = queues.get(job.queue)
+        queue_hosts = queue.hosts if queue is not None else ()
+        requirements = selection(job.resource_requirement)
+        reason = "Job's resource requirements not satisfied"
+        for host, cap in capacities.items():
+            if host is not None:
+                if restrict_hosts:
+                    allowed = (
+                        host.emulated if not queue_hosts or "all" in queue_hosts
+                        else host.name in queue_hosts
+                    )
+                    if not allowed:
+                        continue
+                if not requirements.matches(host):
+                    continue
+            reason = pending_reason(
+                job, cap, queues, array_max_running=array_max_running, jobs_by_id=jobs_by_id,
+            )
+            if not reason:
+                planned.append((job, host))
+                capacities[host] = replace(
+                    cap, free_slots=cap.free_slots - job.slots,
+                    free_memory_mb=cap.free_memory_mb - job.mem_request_mb,
+                )
+                _reserve(job, slots_by_queue, slots_by_queue_user, elements_by_array)
+                break
+        else:
+            waiting.append((job, reason))
+    return planned, waiting
 
 
 # -- Dependency expressions (bsub -w) -------------------------------------

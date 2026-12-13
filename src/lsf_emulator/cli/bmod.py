@@ -60,6 +60,7 @@ def build_fields(values: dict[str, str], unit: str) -> dict[str, object]:
     if "-R" in values:
         memory, mem_unit = parse_resource_requirement(values["-R"])
         fields["mem_request_mb"] = memory_to_mb(memory, mem_unit or unit)
+        fields["resource_requirement"] = values["-R"]
     if "-M" in values:
         try:
             limit, limit_unit = parse_memory(values["-M"])

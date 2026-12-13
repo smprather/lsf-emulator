@@ -53,8 +53,8 @@ def test_capacity_subtracts_running_jobs():
     cap = capacity(host, [run_job(slots=2, mem_request_mb=300)])
     assert cap.free_slots == 2
     assert cap.free_memory_mb == 700
-    assert cap.jobs_by_queue == {"normal": 1}
-    assert cap.jobs_by_user == {"me": 1}
+    assert cap.slots_by_queue == {"normal": 2}
+    assert cap.slots_by_queue_user == {("normal", "me"): 2}
     assert cap.elements_by_array == {}
 
 
@@ -63,7 +63,7 @@ def test_capacity_ignores_pending_jobs():
     cap = capacity(host, [make_job(slots=3, mem_request_mb=500)])
     assert cap.free_slots == 4
     assert cap.free_memory_mb == 1000
-    assert cap.jobs_by_queue == {}
+    assert cap.slots_by_queue == {}
 
 
 def test_capacity_counts_array_elements():
@@ -75,7 +75,7 @@ def test_capacity_counts_array_elements():
     ]
     cap = capacity(host, running)
     assert cap.elements_by_array == {1: 2}
-    assert cap.jobs_by_queue == {"normal": 3}
+    assert cap.slots_by_queue == {"normal": 3}
 
 
 def test_dispatch_order_prefers_higher_priority_queue():
@@ -148,8 +148,8 @@ def test_memory_request_over_free_memory():
     cap = Capacity(
         free_slots=10,
         free_memory_mb=512,
-        jobs_by_queue={},
-        jobs_by_user={},
+        slots_by_queue={},
+        slots_by_queue_user={},
         elements_by_array={},
     )
     assert pending_reason(make_job(mem_request_mb=1024), cap, QUEUES) == "Not enough memory"
@@ -160,3 +160,17 @@ def test_choose_reserves_resources_for_dispatched_jobs():
     first = make_job(id=1, slots=3, submit_time=0.0)
     second = make_job(id=2, slots=2, submit_time=1.0)
     assert choose([first, second], capacity(host, []), QUEUES) == [first]
+
+
+def test_queue_cap_checks_the_proposed_slots():
+    cap = capacity(HostConfig("h", slots=8, memory_mb=1000), [run_job(slots=2)])
+    queues = {"normal": QueueConfig(name="normal", qjob_limit=3)}
+    assert pending_reason(make_job(slots=2), cap, queues) == "Queue job limit reached"
+
+
+def test_user_slot_cap_counts_only_usage_in_the_selected_queue():
+    running = [run_job(queue="other", slots=3), run_job(queue="normal", slots=1)]
+    cap = capacity(HostConfig("h", slots=8, memory_mb=1000), running)
+    queues = {"normal": QueueConfig(name="normal", ujob_limit=2)}
+    assert pending_reason(make_job(), cap, queues) == ""
+    assert pending_reason(make_job(slots=2), cap, queues) == "User job limit reached"

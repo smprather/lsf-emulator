@@ -11,19 +11,20 @@ import fcntl
 import grp
 import logging
 import os
-import platform
 import shutil
 import signal
 import socket
 import socketserver
+import subprocess
 import threading
 import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from . import __version__, executor
+from . import __version__, executor, namespaces
 from .config import (
+    HostConfig,
     Roots,
     Settings,
     load_settings,
@@ -46,7 +47,8 @@ from .models import (
 )
 from .patterns import substitute
 from .protocol import decode, encode, response_error, response_ok
-from .scheduler import capacity, choose, dependency_selectors, pending_reason
+from .resources import validate_selection
+from .scheduler import dependency_selectors, placements
 from .store import Store
 
 #: How long `start` waits for the daemon to accept connections.
@@ -90,9 +92,10 @@ def start(roots: Roots, *, wait: bool = True) -> DaemonStatus:
         write_default_config(roots)
         # Parse the config in the starter so a bad value fails fast with a
         # clear message instead of a startup timeout.
-        load_settings(roots)
+        settings = load_settings(roots)
+        _check_emulated_hosts(settings)
         _remove_stale(roots)
-        _spawn(roots, lock_fd)
+        _spawn(roots, lock_fd, settings)
         if not wait:
             return status(roots)
         try:
@@ -128,7 +131,7 @@ def stop(roots: Roots, *, timeout: float = 10.0) -> bool:
     return True
 
 
-def serve(roots: Roots) -> None:
+def serve(roots: Roots, settings: Settings | None = None) -> None:
     """Run mbatchd in the current process until it is asked to shut down."""
     roots.ensure()
     _configure_logging(roots)
@@ -139,7 +142,9 @@ def serve(roots: Roots) -> None:
     try:
         write_default_config(roots)
         _write_pid(roots)
-        settings = load_settings(roots)
+        if settings is None:
+            settings = load_settings(roots)
+            _check_emulated_hosts(settings)
         store = Store(roots.state_db)
         try:
             # Jobs still recorded as running after a crash lost their daemon:
@@ -156,6 +161,23 @@ def serve(roots: Roots) -> None:
         with contextlib.suppress(FileNotFoundError):
             roots.pid_file.unlink()
         os.close(lock_fd)
+
+
+def _check_emulated_hosts(settings: Settings) -> None:
+    for host in settings.hosts:
+        if not host.emulated:
+            continue
+        try:
+            subprocess.run(
+                namespaces.command(host.name, host.hidden_paths), stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=START_TIMEOUT, check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            detail = (getattr(exc, "stderr", "") or str(exc)).strip()
+            raise LsfError(
+                f"Emulated host <{host.name}> requires available unprivileged user,"
+                f" mount and UTS namespaces: {detail}"
+            ) from None
 
 
 class Daemon:
@@ -206,7 +228,7 @@ class Daemon:
         except LsfError as exc:
             return response_error(exc.message, exc.exit_code)
         except Exception:
-            logging.exception("mbatchd failed to handle %r", req)
+            logging.exception("mbatchd failed to handle %r", cmd)
             return response_error("Internal error.")
 
     def _status(self, args: dict) -> dict:
@@ -236,6 +258,8 @@ class Daemon:
         dependencies = args.get("dependencies") or ""
         if dependencies:
             self._validate_dependencies(dependencies)
+        requirement = args.get("resource_requirement") or ""
+        validate_selection(requirement, self.settings.hosts)
         now = time.time()
         indices = args.get("indices")
         elements = list(indices) if indices else [0]
@@ -247,48 +271,38 @@ class Daemon:
         # the daemon's own working directory is unrelated, so make them absolute.
         stdout_pattern = _absolute_pattern(args.get("stdout"), cwd)
         stderr_pattern = _absolute_pattern(args.get("stderr"), cwd)
+        stdin_pattern = _absolute_pattern(args.get("stdin_path"), cwd)
         resolved_cwds: dict[int, str] = {}
         for index in elements:
-            group = ""
-            if "%G" in cwd:
-                with contextlib.suppress(KeyError, OSError):
-                    group = grp.getgrgid(os.getgid()).gr_name
-            resolved_cwd = substitute(
-                cwd, job_id=job_id, index=index,
-                project=project, user=user, group=group,
-            )
+            resolved_cwd = _expand_pattern(cwd, job_id, index, project, user)
             if not Path(resolved_cwd).is_dir():
                 raise LsfError(
                     f"CWD <{resolved_cwd}>: No such file or directory."
                     " Job not submitted."
                 )
             resolved_cwds[index] = resolved_cwd
+            if stdin_pattern is not None:
+                stdin = Path(_expand_pattern(stdin_pattern, job_id, index, project, user))
+                if not stdin.is_file():
+                    raise LsfError(f"Input file <{stdin}> does not exist. Job not submitted.")
             for pattern in (stdout_pattern, stderr_pattern):
                 if pattern is None:
                     continue
-                path = Path(
-                    substitute(pattern, job_id=job_id, index=index,
-                               project=project, user=user)
-                )
+                path = Path(_expand_pattern(pattern, job_id, index, project, user))
                 if not path.parent.is_dir():
                     raise LsfError(
                         f"Output file <{path}>: No such file or directory."
                         " Job not submitted."
                     )
         name = args.get("name") or _default_job_name(command)
-        if indices:
-            self.store.add_array(
-                job_id, name, tuple(indices), args.get("max_running", 0), now
-            )
         # The bsub client resolves memory values to MB before submitting.
         mem_limit = args.get("mem_limit_mb")
         env = args.get("env") or {}
         env_text = "\0".join(f"{key}={value}" for key, value in env.items())
+        jobs = []
         for index in elements:
             job_dir = self.roots.jobs_dir / f"{job_id}.{index}"
-            job_dir.mkdir(parents=True, exist_ok=True)
-            (job_dir / "env.submit").write_text(env_text)
-            self.store.add_job(
+            jobs.append(
                 Job(
                     id=job_id,
                     index=index,
@@ -309,7 +323,7 @@ class Daemon:
                     runtime_limit_s=args.get("runtime_limit_s"),
                     command=command,
                     cwd=resolved_cwds[index],
-                    stdin_path=args.get("stdin_path"),
+                    stdin_path=stdin_pattern,
                     stdout_path=stdout_pattern,
                     stderr_path=stderr_pattern,
                     output_spool=str(job_dir / "stdout"),
@@ -319,8 +333,21 @@ class Daemon:
                     priority=args.get("priority", 0),
                     reason="Waiting for dispatch",
                     dependencies=dependencies,
+                    resource_requirement=requirement,
                 )
             )
+        prepared = []
+        try:
+            for job in jobs:
+                job_dir = Path(job.output_spool).parent
+                job_dir.mkdir(mode=0o700, parents=True)
+                prepared.append(job_dir)
+                (job_dir / "env.submit").write_text(env_text)
+            self.store.add_submission(jobs, args.get("max_running", 0))
+        except Exception:
+            for job_dir in prepared:
+                shutil.rmtree(job_dir, ignore_errors=True)
+            raise
         self.notify()
         return {"id": job_id, "indices": elements}
 
@@ -418,6 +445,8 @@ class Daemon:
     def _modify(self, args: dict) -> dict:
         """Apply bmod field changes to pending jobs, one element at a time."""
         requested = args.get("fields") or {}
+        if "resource_requirement" in requested:
+            validate_selection(requested["resource_requirement"], self.settings.hosts)
         with self._lock:
             jobs, ids = self._select_jobs(
                 args, (PEND, PSUSP, RUN, USUSP, SSUSP, DONE, EXIT, UNKWN)
@@ -456,7 +485,7 @@ class Daemon:
                 return None
             fields["queue"] = requested["queue"]
         for key in ("name", "slots", "mem_request_mb", "mem_limit_mb",
-                    "runtime_limit_s", "project", "priority"):
+                    "runtime_limit_s", "project", "priority", "resource_requirement"):
             if key in requested:
                 fields[key] = requested[key]
         if "dependencies" in requested:
@@ -467,23 +496,16 @@ class Daemon:
                 except LsfError:
                     return None
             fields["dependencies"] = expr
-        for key, column in (("stdout", "stdout_path"), ("stderr", "stderr_path")):
+        updated = replace(job, project=fields.get("project", job.project))
+        for key, column in (
+            ("stdout", "stdout_path"), ("stderr", "stderr_path"), ("stdin", "stdin_path"),
+        ):
             if key in requested:
                 pattern = _absolute_pattern(requested[key], job.cwd)
-                path = Path(
-                    substitute(pattern, job_id=job.id, index=job.index,
-                               project=job.project, user=job.user)
-                )
-                if not path.parent.is_dir():
+                path = self._job_path(updated, pattern)
+                if path is None or (not path.is_file() if key == "stdin" else not path.parent.is_dir()):
                     return None
                 fields[column] = pattern
-        if "stdin" in requested:
-            stdin_path = Path(requested["stdin"])
-            if not stdin_path.is_absolute():
-                stdin_path = Path(job.cwd) / stdin_path
-            if not stdin_path.is_file():
-                return None
-            fields["stdin_path"] = str(stdin_path)
         return fields
 
     def _cluster(self, args: dict) -> dict:
@@ -515,15 +537,11 @@ class Daemon:
                     "hosts": list(queue.hosts),
                 }
             )
-        host = self.settings.host()
-        on_host = [job for job in active if job.exec_host == host.name]
-        used_slots = sum(
-            job.slots
-            for job in on_host
-            if job.status in (RUN, USUSP, SSUSP)
-        )
-        hosts = [
-            {
+        hosts = []
+        for host in self.settings.hosts:
+            on_host = [job for job in active if job.exec_host == host.name]
+            used_slots = sum(job.slots for job in on_host if job.status in (RUN, USUSP, SSUSP))
+            hosts.append({
                 "name": host.name,
                 "status": "ok",
                 "slots": host.slots,
@@ -535,11 +553,10 @@ class Daemon:
                 "ususp": sum(job.status == USUSP for job in on_host),
                 "rsv": 0,
                 "free_slots": host.slots - used_slots,
-                "host_type": platform.machine().upper() or "X86_64",
-                "model": "-",
+                "host_type": host.host_type,
+                "model": host.model,
                 "cpu_factor": 1.0,
-            }
-        ]
+            })
         seen_users = {job.user for job in self.store.list_jobs()}
         users = []
         for user in sorted(seen_users | {job.user for job in active}):
@@ -563,7 +580,7 @@ class Daemon:
             "default_queue": self.settings.default_queue,
             "sched_interval": self.settings.sched_interval,
             "cluster_name": self.settings.cluster_name,
-            "host_name": host.name,
+            "host_name": self.settings.host().name,
             "version": __version__,
         }
 
@@ -710,12 +727,20 @@ class Daemon:
         """
         job_dir = self.roots.jobs_dir / f"{job.id}.{job.index}"
         tmp = job_dir / f"{stream}.tmp"
-        target = Path(job.output_spool if stream == "stdout" else job.error_spool)
-        path = tmp if (not self.settings.stdout_direct and tmp.is_file()) else target
-        try:
-            return path.read_text(errors="replace")
-        except OSError:
-            return ""
+        spool_name = job.output_spool if stream == "stdout" else job.error_spool
+        spool = Path(spool_name) if spool_name else job_dir / stream
+        for path in (tmp, spool):
+            with contextlib.suppress(OSError):
+                return path.read_text(errors="replace")
+        # Jobs recorded by older versions could have redirected output and
+        # never written a separate spool.
+        if job.start_time is not None:
+            pattern = job.stdout_path if stream == "stdout" else job.stderr_path
+            target = self._job_path(job, pattern)
+            if target is not None and target.is_file():
+                with contextlib.suppress(OSError):
+                    return target.read_text(errors="replace")
+        return ""
 
     def serve_forever(self) -> None:
         """Serve requests until a client asks for shutdown."""
@@ -773,7 +798,6 @@ class Daemon:
 
     def dispatch_once(self, now: float) -> int:
         """Start every pending job that fits, and record why the rest wait."""
-        host = self.settings.host()
         queues = {queue.name: queue for queue in self.settings.queues}
         pending = self.store.pending_jobs()
         if not pending:
@@ -787,12 +811,14 @@ class Daemon:
         jobs_by_id: dict[int, list[Job]] = {}
         for known in self.store.list_jobs():
             jobs_by_id.setdefault(known.id, []).append(known)
-        chosen = choose(pending, capacity(host, occupying), queues,
-                        array_max_running=array_caps, jobs_by_id=jobs_by_id)
+        chosen, waiting = placements(
+            pending, self.settings.hosts, occupying, queues,
+            array_max_running=array_caps, jobs_by_id=jobs_by_id,
+        )
         dispatched = 0
-        for job in chosen:
+        for job, host in chosen:
             try:
-                self.run_job(job, now)
+                self.run_job(job, now, host)
             except OSError as exc:
                 logging.exception("failed to start job %s", job.display_id())
                 self.store.set_status(
@@ -800,37 +826,35 @@ class Daemon:
                 )
             else:
                 dispatched += 1
-        # Reasons are computed against the capacity left after dispatch, so a
-        # job that only lost out to a reservation says so.
-        occupying = self.store.list_jobs(statuses=(RUN, USUSP, SSUSP))
-        left = capacity(host, occupying)
-        for job in self.store.pending_jobs():
-            reason = pending_reason(
-                job, left, queues,
-                array_max_running=array_caps, jobs_by_id=jobs_by_id,
-            )
+        for job, reason in waiting:
             if job.reason != reason:
                 self.store.set_reason(job.id, job.index, reason)
         return dispatched
 
-    def run_job(self, job: Job, now: float) -> None:
+    def run_job(self, job: Job, now: float, host: HostConfig) -> None:
         """Start one job element as a local process and monitor it."""
         job_dir = self.roots.jobs_dir / f"{job.id}.{job.index}"
         job_dir.mkdir(parents=True, exist_ok=True)
-        stdout_path = self._job_path(job, job.stdout_path) or job_dir / "stdout"
-        stderr_path = self._job_path(job, job.stderr_path) or job_dir / "stderr"
+        stdout_spool = Path(job.output_spool) if job.output_spool else job_dir / "stdout"
+        stderr_spool = Path(job.error_spool) if job.error_spool else job_dir / "stderr"
+        stdout_target = self._job_path(job, job.stdout_path)
+        stderr_target = self._job_path(job, job.stderr_path)
+        if stdout_target == stdout_spool:
+            stdout_target = None
+        if stderr_target == stderr_spool:
+            stderr_target = None
         stdin_path = self._job_path(job, job.stdin_path) or Path(os.devnull)
         # With LSB_STDOUT_DIRECT=N the process writes to spool files that are
         # copied to the requested paths when it finishes.
-        spawn_stdout, spawn_stderr = stdout_path, stderr_path
-        copies: list[tuple[Path, Path]] = []
+        spawn_stdout, spawn_stderr = stdout_spool, stderr_spool
+        copies: list[tuple[Path, Path, Path]] = []
         if not self.settings.stdout_direct:
-            if job.stdout_path is not None:
+            if stdout_target is not None:
                 spawn_stdout = job_dir / "stdout.tmp"
-                copies.append((spawn_stdout, stdout_path))
-            if job.stderr_path is not None:
+                copies.append((spawn_stdout, stdout_spool, stdout_target))
+            if stderr_target is not None:
                 spawn_stderr = job_dir / "stderr.tmp"
-                copies.append((spawn_stderr, stderr_path))
+                copies.append((spawn_stderr, stderr_spool, stderr_target))
         script_path = job_dir / "job.sh"
         script_path.write_text(
             executor.build_script(job.command, job.cwd, job.mem_limit_mb)
@@ -838,34 +862,40 @@ class Daemon:
         resolved = replace(
             job,
             stdin_path=str(stdin_path),
-            stdout_path=str(stdout_path),
-            stderr_path=str(stderr_path),
-            output_spool=str(stdout_path),
-            error_spool=str(stderr_path),
+            stdout_path=str(stdout_target or stdout_spool),
+            stderr_path=str(stderr_target or stderr_spool),
         )
-        hostname = self.settings.host().name
         env = executor.job_environment(
             self._base_environment(job_dir),
             resolved,
-            hostname=hostname,
+            hostname=host.name,
             script_path=script_path,
+            submit_host=self.settings.host().name,
         )
         (job_dir / "env").write_text(
             "\0".join(f"{key}={value}" for key, value in sorted(env.items()))
         )
+        command = None
+        if host.emulated:
+            command = namespaces.command(
+                host.name, host.hidden_paths, script_path, stdin_path if job.stdin_path else None,
+            )
         spawned = executor.spawn(
             script_path,
             env,
-            stdin_path=stdin_path,
+            stdin_path=Path(os.devnull) if command else stdin_path,
             stdout_path=spawn_stdout,
             stderr_path=spawn_stderr,
+            stdout_destination=stdout_target if self.settings.stdout_direct else None,
+            stderr_destination=stderr_target if self.settings.stdout_direct else None,
+            command=command,
         )
         self.store.set_status(
-            job.id, job.index, RUN, now=now, pgid=spawned.pgid, exec_host=hostname
+            job.id, job.index, RUN, now=now, pgid=spawned.pgid, exec_host=host.name
         )
         monitor = threading.Thread(
             target=self._monitor,
-            args=(resolved, spawned.pid, copies),
+            args=(resolved, spawned, copies),
             name=f"lsf-emulator-monitor-{job.id}.{job.index}",
             daemon=True,
         )
@@ -886,33 +916,23 @@ class Daemon:
     def _job_path(self, job: Job, pattern: str | None) -> Path | None:
         if pattern is None:
             return None
-        group = ""
-        if "%G" in pattern:
-            with contextlib.suppress(KeyError, OSError):
-                group = grp.getgrgid(os.getgid()).gr_name
-        return Path(
-            substitute(
-                pattern,
-                job_id=job.id,
-                index=job.index,
-                project=job.project,
-                user=job.user,
-                group=group,
-            )
-        )
+        return Path(_expand_pattern(pattern, job.id, job.index, job.project, job.user))
 
     def _monitor(
-        self, job: Job, pid: int, copies: list[tuple[Path, Path]]
+        self, job: Job, spawned: executor.Spawned, copies: list[tuple[Path, Path, Path]]
     ) -> None:
-        result = executor.wait(pid)
+        result = executor.wait(spawned.pid)
         now = time.time()
-        for source, target in copies:
+        for writer in spawned.output_writers:
+            # A background descendant can retain a pipe after the job exits.
+            writer.join(timeout=self.KILL_GRACE)
+        for source, spool, target in copies:
             try:
-                shutil.copyfile(source, target)
+                source.replace(spool)
+                with spool.open("rb") as output, target.open("ab") as destination:
+                    shutil.copyfileobj(output, destination)
             except OSError:
-                logging.exception("failed to copy %s to %s", source, target)
-            else:
-                source.unlink(missing_ok=True)
+                logging.exception("failed to append job output to %s", target)
         key = (job.id, job.index)
         with self._lock:
             reason = self._signalled.pop(key, "")
@@ -1036,6 +1056,14 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             self.server.shutdown()
 
 
+def _expand_pattern(pattern: str, job_id: int, index: int, project: str, user: str) -> str:
+    group = ""
+    if "%G" in pattern:
+        with contextlib.suppress(KeyError, OSError):
+            group = grp.getgrgid(os.getgid()).gr_name
+    return substitute(pattern, job_id=job_id, index=index, project=project, user=user, group=group)
+
+
 def _absolute_pattern(pattern: str | None, cwd: str) -> str | None:
     """``pattern`` made absolute against ``cwd``, keeping its % patterns."""
     if pattern is None:
@@ -1058,7 +1086,7 @@ def job_dict(job: Job) -> dict:
     return {**asdict(job), "display_id": job.display_id()}
 
 
-def _spawn(roots: Roots, inherited_fd: int) -> None:
+def _spawn(roots: Roots, inherited_fd: int, settings: Settings) -> None:
     """Double-fork a daemon that survives the caller."""
     pid = os.fork()
     if pid:
@@ -1073,7 +1101,7 @@ def _spawn(roots: Roots, inherited_fd: int) -> None:
         _redirect_stdio()
         # Drop every other descriptor inherited from the launching process.
         os.closerange(3, os.sysconf("SC_OPEN_MAX"))
-        serve(roots)
+        serve(roots, settings)
     except BaseException:
         logging.exception("mbatchd failed to start")
     finally:

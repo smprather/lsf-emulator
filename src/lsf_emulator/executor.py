@@ -5,12 +5,16 @@ spawned pid is also the process group id. The daemon signals the whole group to
 reach the job's grandchildren as well.
 """
 
+import contextlib
+import logging
 import os
 import shlex
 import signal
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from .errors import LsfError
 from .models import Job
@@ -22,6 +26,7 @@ class Spawned:
 
     pid: int
     pgid: int
+    output_writers: tuple[threading.Thread, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -53,7 +58,8 @@ def build_script(command: str, cwd: str, mem_limit_mb: int | None) -> str:
 
 
 def job_environment(
-    base: Mapping[str, str], job: Job, *, hostname: str, script_path: Path
+    base: Mapping[str, str], job: Job, *, hostname: str, script_path: Path,
+    submit_host: str | None = None,
 ) -> dict[str, str]:
     """The submitting environment with LSF's job-execution variables set.
 
@@ -69,7 +75,7 @@ def job_environment(
             "LSB_QUEUE": job.queue,
             "LSB_PROJECT": job.project,
             "LSB_HOSTS": " ".join([hostname] * job.slots),
-            "LSB_SUBMIT_HOST": hostname,
+            "LSB_SUBMIT_HOST": submit_host or hostname,
             "LSB_EXEC_HOST": hostname,
             "LSB_SUBMIT_DIR": job.cwd,
             "LSB_JOBFILENAME": str(script_path),
@@ -93,6 +99,9 @@ def spawn(
     stdin_path: Path,
     stdout_path: Path,
     stderr_path: Path,
+    stdout_destination: Path | None = None,
+    stderr_destination: Path | None = None,
+    command: list[str] | None = None,
 ) -> Spawned:
     """Start ``script_path`` in a new process group with its streams redirected.
 
@@ -102,31 +111,57 @@ def spawn(
     would isolate the session too, but ``posix_spawn`` only supports it on
     platforms providing ``POSIX_SPAWN_SETSID``; this one does not.)
     """
-    file_actions = [
-        (os.POSIX_SPAWN_OPEN, 0, str(stdin_path), os.O_RDONLY, 0o666),
-        (
-            os.POSIX_SPAWN_OPEN,
-            1,
-            str(stdout_path),
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-            0o644,
-        ),
-        (
-            os.POSIX_SPAWN_OPEN,
-            2,
-            str(stderr_path),
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-            0o644,
-        ),
-    ]
-    pid = os.posix_spawn(
-        "/bin/sh",
-        ["/bin/sh", str(script_path)],
-        dict(env),
-        file_actions=file_actions,
-        setpgroup=0,
-    )
-    return Spawned(pid=pid, pgid=pid)
+    command = command or ["/bin/sh", str(script_path)]
+    file_actions = [(os.POSIX_SPAWN_OPEN, 0, str(stdin_path), os.O_RDONLY, 0o666)]
+    writers = []
+    output_writers = []
+    with contextlib.ExitStack() as cleanup, contextlib.ExitStack() as child_fds:
+        for fd, spool, destination in (
+            (1, stdout_path, stdout_destination),
+            (2, stderr_path, stderr_destination),
+        ):
+            if destination is None:
+                file_actions.append((
+                    os.POSIX_SPAWN_OPEN, fd, str(spool),
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644,
+                ))
+                continue
+            # The destination may be shared by many jobs. Keep a separate
+            # spool for bpeek and open the user's file in append mode.
+            files = cleanup.enter_context(contextlib.ExitStack())
+            target = files.enter_context(destination.open("ab"))
+            capture = files.enter_context(spool.open("wb"))
+            reader, writer = os.pipe()
+            child_fds.callback(os.close, writer)
+            source = files.enter_context(os.fdopen(reader, "rb", buffering=0))
+            file_actions.append((os.POSIX_SPAWN_DUP2, writer, fd))
+            writers.append((files, source, capture, target))
+        pid = os.posix_spawn(
+            command[0], command, dict(env), file_actions=file_actions, setpgroup=0,
+        )
+        for files, source, capture, target in writers:
+            writer = threading.Thread(
+                target=_mirror_output, args=(files.pop_all(), source, capture, target),
+                daemon=True,
+            )
+            writer.start()
+            output_writers.append(writer)
+    return Spawned(pid=pid, pgid=pid, output_writers=tuple(output_writers))
+
+
+def _mirror_output(
+    files: contextlib.ExitStack, source: BinaryIO, spool: BinaryIO, target: BinaryIO
+) -> None:
+    with files:
+        destinations = [spool, target]
+        while chunk := source.read(65536):
+            for destination in destinations[:]:
+                try:
+                    destination.write(chunk)
+                    destination.flush()
+                except OSError:
+                    logging.exception("could not write job output to %s", destination.name)
+                    destinations.remove(destination)
 
 
 def wait(pid: int) -> JobExit:

@@ -2,7 +2,7 @@
 
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..client import call
 from ..config import Roots
@@ -74,12 +74,15 @@ def _wait(roots: Roots, opts: BwaitOptions) -> int:
     if missing and not jobs:
         return 1
     # Snapshot the selection now: jobs submitted later are not waited for.
-    selected = {(job.id, job.index) for job in jobs}
+    selected = tuple((job.id, job.index) for job in jobs)
+    opts = replace(opts, ids=selected, name=None)
     while True:
-        jobs = [job for job in _query(roots, opts) if (job.id, job.index) in selected]
-        if jobs and all(job.status in FINISHED for job in jobs):
+        if len(jobs) != len(selected):
+            raise LsfError("A selected job is no longer available.")
+        if all(job.status in FINISHED for job in jobs):
             return _exit_code(jobs)
         time.sleep(_POLL_SECONDS)
+        jobs = _query(roots, opts)
 
 
 def _exit_code(jobs: list) -> int:

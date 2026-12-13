@@ -60,6 +60,7 @@ class Job:
     cpu_s: float | None = None
     maxrss_kb: int | None = None
     dependencies: str = ""
+    resource_requirement: str = ""
 
     def display_id(self) -> str:
         """The ID LSF shows: ``12`` for a job, ``12[4]`` for an array element."""

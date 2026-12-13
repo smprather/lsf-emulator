@@ -6,12 +6,12 @@ import re
 import shlex
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 
 from ..client import call
 from ..config import Roots, load_settings, memory_to_mb
 from ..errors import LsfError
 from ..models import JobName, parse_job_name
+from ..resources import resource_sections, selection
 from .common import run_main
 
 #: Memory suffixes LSF accepts, mapped to the unit they mean.
@@ -59,6 +59,7 @@ class BsubOptions:
     dependencies: str
     command: str | None
     script: str | None
+    resource_requirement: str = ""
 
 
 def parse_job_name_option(text: str) -> JobName:
@@ -82,14 +83,15 @@ def parse_memory(text: str) -> tuple[float, str | None]:
 def parse_resource_requirement(text: str) -> tuple[float, str | None]:
     """The requested memory and its unit from an LSF ``-R`` string.
 
-    Only the requirements a single local host can satisfy are understood:
-    ``rusage[mem=N]`` (N may carry a unit suffix) and ``span[hosts=1]``.
+    Memory is accounted separately from the host selection expression.
     """
     memory: float = 0
     unit: str | None = None
-    for token in text.split():
-        if token.startswith("rusage[mem=") and token.endswith("]"):
-            value = token[len("rusage[mem="):-1]
+    selection(text)
+    for section, expression in resource_sections(text):
+        token = f"{section}[{expression}]"
+        if section == "rusage" and (usage := re.fullmatch(r"mem\s*=\s*(.+)", expression)):
+            value = usage[1]
             try:
                 memory, unit = parse_memory(value)
             except ValueError:
@@ -100,7 +102,9 @@ def parse_resource_requirement(text: str) -> tuple[float, str | None]:
                 raise LsfError(
                     f"Invalid resource requirement <{token}>. Job not submitted."
                 )
-        elif token == "span[hosts=1]":
+        elif section in ("select", "order", "same") or (
+            section == "span" and re.fullmatch(r"hosts\s*=\s*1", expression)
+        ):
             continue
         else:
             raise LsfError(f"Unsupported resource requirement <{token}>. Job not submitted.")
@@ -200,6 +204,7 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
         dependencies=values.get("-w", ""),
         command=command,
         script=script,
+        resource_requirement=values.get("-R", ""),
     )
 
 
@@ -251,10 +256,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _bsub(argv: list[str]) -> int:
-    stdin_text = None if sys.stdin.isatty() else sys.stdin.read()
+    _, _, command = _parse_tokens(argv)
+    stdin_text = None if command or sys.stdin.isatty() else sys.stdin.read()
     opts = parse_bsub(argv, stdin_text)
-    if opts.stdin is not None and not Path(opts.stdin).is_file():
-        raise LsfError(f"Input file <{opts.stdin}> does not exist. Job not submitted.")
     roots = Roots.discover()
     # LSF interprets memory values in LSF_UNIT_FOR_LIMITS unless they carry
     # their own suffix; the daemon stores megabytes.
@@ -286,6 +290,7 @@ def _bsub(argv: list[str]) -> int:
         stdin_path=opts.stdin,
         cwd=opts.cwd,
         dependencies=opts.dependencies,
+        resource_requirement=opts.resource_requirement,
         priority=opts.priority,
         user=getpass.getuser(),
         env=dict(os.environ),

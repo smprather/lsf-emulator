@@ -45,6 +45,8 @@ BJOBS_FIELDS: dict[str, Callable[["Job", str], str]] = {
     "SLOTS": lambda job, host: str(job.slots),
     "MEM_REQ_MB": lambda job, host: str(job.mem_request_mb),
     "COMMAND": lambda job, host: job.command,
+    "PEND_REASON": lambda job, host: job.reason if job.status in (PEND, PSUSP) and job.reason else "-",
+    "COMBINED_RESREQ": lambda job, host: job.resource_requirement or "-",
 }
 
 
@@ -192,6 +194,8 @@ def _long_entry(job: Job, *, host: str, home: str) -> str:
     )
     if job.dependencies:
         lines.append(f"{_LONG_INDENT}Dependency <{job.dependencies}>;")
+    if job.resource_requirement:
+        lines.append(f"{_LONG_INDENT}Combined resource requirement <{job.resource_requirement}>;")
     if job.start_time is not None:
         exec_host = job.exec_host or host
         if job.slots > 1:

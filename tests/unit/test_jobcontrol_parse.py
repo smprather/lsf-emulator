@@ -42,3 +42,23 @@ def test_bpeek_parse():
     opts = parse_bpeek(["-u", "alice", "7"])
     assert opts.ids == ((7, None),)
     assert opts.user == "alice"
+
+
+def test_bwait_uses_the_initial_selection_after_rename(monkeypatch):
+    from types import SimpleNamespace
+
+    from lsf_emulator.cli import bwait
+
+    pending = SimpleNamespace(id=1, index=0, status="PEND")
+    finished = SimpleNamespace(id=1, index=0, status="DONE")
+    polls = []
+
+    def query(_roots, options):
+        polls.append(options)
+        assert len(polls) < 3, "bwait lost the renamed job"
+        return [pending] if len(polls) == 1 else ([] if options.name else [finished])
+
+    monkeypatch.setattr(bwait, "_query", query)
+    monkeypatch.setattr(bwait.time, "sleep", lambda _seconds: None)
+    assert bwait._wait(None, bwait.parse_bwait(["-J", "original"])) == 0
+    assert polls[-1].ids == ((1, 0),)
