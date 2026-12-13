@@ -31,6 +31,7 @@ class BjobsOptions:
     long: bool
     fields: tuple[str, ...] | None = None
     json: bool = False
+    no_header: bool = False
 
 
 def parse_bjobs(argv: list[str]) -> BjobsOptions:
@@ -39,7 +40,7 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
     user = None
     name = None
     fields: tuple[str, ...] | None = None
-    pending = running = done = wide = long = as_json = False
+    pending = running = done = wide = long = as_json = no_header = False
     position = 0
     while position < len(argv):
         token = argv[position]
@@ -71,6 +72,8 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
             long = True
         elif token == "-json":
             as_json = True
+        elif token == "-noheader":
+            no_header = True
         elif token.startswith("-"):
             raise LsfError(f"Option <{token}> is not supported.")
         else:
@@ -78,6 +81,9 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
         position += 1
     if (as_json or fields is not None) and long:
         raise LsfError("Option -l cannot be combined with -o or -json.")
+    if no_header and (as_json or long):
+        output_format = "-json" if as_json else "-l"
+        raise LsfError(f"Option -noheader cannot be combined with {output_format}.")
     return BjobsOptions(
         ids=parse_job_ids(ids),
         all_users=all_users,
@@ -90,6 +96,7 @@ def parse_bjobs(argv: list[str]) -> BjobsOptions:
         long=long,
         fields=fields,
         json=as_json,
+        no_header=no_header,
     )
 
 
@@ -153,11 +160,17 @@ def _bjobs(argv: list[str]) -> int:
                 host=socket.gethostname(),
             ))
         elif opts.fields is not None:
-            print(bjobs_custom(jobs, list(opts.fields), host=socket.gethostname()))
+            print(bjobs_custom(
+                jobs, list(opts.fields), host=socket.gethostname(),
+                show_header=not opts.no_header,
+            ))
         elif opts.long:
             print(bjobs_long(jobs, host=socket.gethostname(), home=str(Path.home())))
         else:
-            print(bjobs_table(jobs, host=socket.gethostname(), wide=opts.wide))
+            print(bjobs_table(
+                jobs, host=socket.gethostname(), wide=opts.wide,
+                show_header=not opts.no_header,
+            ))
     return _report(jobs, opts)
 
 

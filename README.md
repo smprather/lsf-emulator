@@ -60,7 +60,7 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 | Command | Supported |
 |---------|-----------|
 | `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (see resource requirements below), `-M` (memory limit with optional `K/M/G/T/P/E/Z` units), `-W`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`, `-e`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue |
-| `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-o` (custom fields: `JOBID USER JOB_NAME STAT QUEUE FROM_HOST EXEC_HOST PROJECT SUBMIT_TIME START_TIME END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND PEND_REASON COMBINED_RESREQ`), `-json`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
+| `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-o` (custom fields: `JOBID USER JOB_NAME STAT QUEUE FROM_HOST EXEC_HOST PROJECT SUBMIT_TIME START_TIME END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND PEND_REASON COMBINED_RESREQ`), `-noheader`, `-json`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
 | `bhist` | job IDs, `-l`, `-a`, `-u`, `-V`; window from `LSB_BHIST_HOURS` (default one week) |
 | `bkill` | job IDs (including `0` for all your jobs), `-J`, `-q`, `-u`, `-p`, `-r`, `-s` |
 | `bstop` | job IDs, `-J`, `-q`, `-u`; pending jobs become PSUSP, running jobs USUSP |
@@ -169,6 +169,9 @@ mount, and UTS namespaces. The daemon checks this configuration at startup.
   as not modified. `bpeek` prints raw output and error text with no headers.
 - `bjobs -json` emits LSF's `COMMAND`/`JOBS`/`RECORDS` envelope; `-o` selects
   the record fields, as in LSF (`bjobs -o FMT -json`).
+- `bjobs -noheader` omits column headings in default, wide (`-w`), and custom
+  (`-o`) tables. For example, `bjobs -o pend_reason -noheader 123` prints the
+  pending reason for job 123.
 - The daemon reads its configuration once at startup; restart it to apply
   edits to `lsf.conf` or the batch files. `SSUSP` is displayed and counted
   but never assigned, because one local host has no system-suspend source.

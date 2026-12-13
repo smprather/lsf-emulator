@@ -50,7 +50,9 @@ BJOBS_FIELDS: dict[str, Callable[["Job", str], str]] = {
 }
 
 
-def bjobs_custom(jobs: list[Job], fields: list[str], *, host: str) -> str:
+def bjobs_custom(
+    jobs: list[Job], fields: list[str], *, host: str, show_header: bool = True,
+) -> str:
     """The ``bjobs -o`` table: exactly the requested fields, in order."""
     columns: list[Callable[[Job, str], str]] = []
     for field in fields:
@@ -69,7 +71,9 @@ def bjobs_custom(jobs: list[Job], fields: list[str], *, host: str) -> str:
             value.ljust(width) for value, width in zip(values, widths)
         ).rstrip()
 
-    return "\n".join([line([f.upper() for f in fields]), *(line(r) for r in rows)])
+    lines = [line([field.upper() for field in fields])] if show_header else []
+    lines.extend(line(row) for row in rows)
+    return "\n".join(lines)
 
 
 #: The fields ``bjobs -json`` shows without an explicit ``-o`` list.
@@ -114,8 +118,10 @@ def truncate_name(name: str, width: int) -> str:
     return "*" + name[-(width - 1):]
 
 
-def bjobs_table(jobs: list[Job], *, host: str, wide: bool = False) -> str:
-    """The default bjobs table: header plus one row per job."""
+def bjobs_table(
+    jobs: list[Job], *, host: str, wide: bool = False, show_header: bool = True,
+) -> str:
+    """The default bjobs table with one row per job and an optional header."""
     rows = [
         [
             job.display_id(),
@@ -148,7 +154,9 @@ def bjobs_table(jobs: list[Job], *, host: str, wide: bool = False) -> str:
             cells.append(value[:width].ljust(width))
         return "".join(cells)
 
-    lines = [line([header for header, _ in _BJOBS_COLUMNS]) + "SUBMIT_TIME"]
+    lines = []
+    if show_header:
+        lines.append(line([header for header, _ in _BJOBS_COLUMNS]) + "SUBMIT_TIME")
     lines.extend(
         line(row) + format_time(job.submit_time)
         for row, job in zip(rows, jobs)
