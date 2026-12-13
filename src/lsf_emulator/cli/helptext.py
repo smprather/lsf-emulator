@@ -74,6 +74,7 @@ current user are shown.
                           EXEC_HOST PROJECT SUBMIT_TIME START_TIME
                           END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND
                           PEND_REASON COMBINED_RESREQ
+  -noheader               Omit column headings in default, -w and -o output
   -json                   JSON envelope (COMMAND/JOBS/RECORDS); with -o,
                           the -o fields become the record keys
   -a                      All users (also -u all)
