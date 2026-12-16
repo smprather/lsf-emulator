@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     cwd TEXT NOT NULL,
     stdin_path TEXT,
     stdout_path TEXT,
+    stdout_overwrite INTEGER NOT NULL DEFAULT 0,
     stderr_path TEXT,
+    stderr_overwrite INTEGER NOT NULL DEFAULT 0,
     output_spool TEXT NOT NULL,
     error_spool TEXT NOT NULL,
     pgid INTEGER,
@@ -101,7 +103,9 @@ _JOB_FIELDS = (
     "cwd",
     "stdin_path",
     "stdout_path",
+    "stdout_overwrite",
     "stderr_path",
+    "stderr_overwrite",
     "output_spool",
     "error_spool",
     "pgid",
@@ -134,6 +138,8 @@ class RunningTotals:
 def _job_from_row(row: sqlite3.Row) -> Job:
     values = {field: row[field] for field in _JOB_FIELDS}
     values["index"] = values.pop("idx")
+    for flag in ("stdout_overwrite", "stderr_overwrite"):
+        values[flag] = bool(values[flag])
     return Job(**values)
 
 
@@ -160,7 +166,9 @@ def _job_values(job: Job) -> tuple:
         job.cwd,
         job.stdin_path,
         job.stdout_path,
+        job.stdout_overwrite,
         job.stderr_path,
+        job.stderr_overwrite,
         job.output_spool,
         job.error_spool,
         job.pgid,
@@ -208,6 +216,8 @@ class Store:
                 ("maxrss_kb", "INTEGER"),
                 ("dependencies", "TEXT NOT NULL DEFAULT ''"),
                 ("resource_requirement", "TEXT NOT NULL DEFAULT ''"),
+                ("stdout_overwrite", "INTEGER NOT NULL DEFAULT 0"),
+                ("stderr_overwrite", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if column not in columns:
                     self._conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
@@ -444,6 +454,7 @@ class Store:
         (
             "name", "queue", "slots", "mem_request_mb", "mem_limit_mb",
             "runtime_limit_s", "stdout_path", "stderr_path", "stdin_path",
+            "stdout_overwrite", "stderr_overwrite",
             "project", "priority", "dependencies", "resource_requirement",
         )
     )

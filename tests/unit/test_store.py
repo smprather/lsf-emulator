@@ -113,6 +113,18 @@ def test_get_job_returns_none_when_missing(store):
     assert store.get_job(99) is None
 
 
+def test_store_persists_output_overwrite_flags(store):
+    store.add_job(make_job(
+        stdout_path="/tmp/out",
+        stderr_path="/tmp/err",
+        stdout_overwrite=True,
+        stderr_overwrite=True,
+    ))
+    job = store.get_job(1)
+    assert job.stdout_overwrite is True
+    assert job.stderr_overwrite is True
+
+
 def test_add_array_and_array_max_running(store):
     store.add_array(1, "arr", (1, 3), 2, 100.0)
     assert store.array_max_running(1) == 2

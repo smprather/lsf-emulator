@@ -61,6 +61,8 @@ class Job:
     maxrss_kb: int | None = None
     dependencies: str = ""
     resource_requirement: str = ""
+    stdout_overwrite: bool = False
+    stderr_overwrite: bool = False
 
     def display_id(self) -> str:
         """The ID LSF shows: ``12`` for a job, ``12[4]`` for an array element."""

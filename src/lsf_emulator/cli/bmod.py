@@ -9,7 +9,14 @@ from ..errors import LsfError
 from .bsub import parse_memory, parse_resource_requirement, parse_runtime_limit
 from .common import parse_job_ids, parse_options, run_main
 
-_VALUE_OPTIONS = {"-J", "-q", "-n", "-R", "-M", "-W", "-o", "-e", "-P", "-i", "-sp", "-w"}
+_VALUE_OPTIONS = {
+    "-J", "-q", "-n", "-R", "-M", "-W", "-o", "-oo", "-e", "-eo",
+    "-P", "-i", "-sp", "-w",
+}
+_STREAM_CONFLICTS = (
+    frozenset({"-o", "-oo"}),
+    frozenset({"-e", "-eo"}),
+)
 
 
 @dataclass(frozen=True)
@@ -41,7 +48,8 @@ def parse_bmod(argv: list[str]) -> BmodOptions:
     converts them with the configured unit, as bsub does.
     """
     values, _flags, names = parse_options(
-        argv, flag_options=set(), value_options=_VALUE_OPTIONS
+        argv, flag_options=set(), value_options=_VALUE_OPTIONS,
+        conflicts=_STREAM_CONFLICTS,
     )
     if not values:
         raise LsfError("No modification specified.")
@@ -75,10 +83,18 @@ def build_fields(values: dict[str, str], unit: str) -> dict[str, object]:
             fields["runtime_limit_s"] = parse_runtime_limit(values["-W"]) or None
         except LsfError:
             raise LsfError(f"Invalid runtime limit {values['-W']}.") from None
-    if "-o" in values:
+    if "-oo" in values:
+        fields["stdout"] = values["-oo"]
+        fields["stdout_overwrite"] = True
+    elif "-o" in values:
         fields["stdout"] = values["-o"]
-    if "-e" in values:
+        fields["stdout_overwrite"] = False
+    if "-eo" in values:
+        fields["stderr"] = values["-eo"]
+        fields["stderr_overwrite"] = True
+    elif "-e" in values:
         fields["stderr"] = values["-e"]
+        fields["stderr_overwrite"] = False
     if "-P" in values:
         fields["project"] = values["-P"]
     if "-i" in values:

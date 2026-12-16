@@ -59,7 +59,7 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 
 | Command | Supported |
 |---------|-----------|
-| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (see resource requirements below), `-M` (memory limit with optional `K/M/G/T/P/E/Z` units), `-W`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`, `-e`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue |
+| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (see resource requirements below), `-M` (memory limit with optional `K/M/G/T/P/E/Z` units), `-W`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`/`-oo`, `-e`/`-eo`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue. `-o`/`-e` append; `-oo`/`-eo` overwrite. Without `-e`/`-eo`, standard error goes to the `-o`/`-oo` file. |
 | `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-o` (custom fields: `JOBID USER JOB_NAME STAT QUEUE FROM_HOST EXEC_HOST PROJECT SUBMIT_TIME START_TIME END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND PEND_REASON COMBINED_RESREQ`), `-noheader`, `-json`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
 | `bhist` | job IDs, `-l`, `-a`, `-u`, `-V`; window from `LSB_BHIST_HOURS` (default one week) |
 | `bkill` | job IDs (including `0` for all your jobs), `-J`, `-q`, `-u`, `-p`, `-r`, `-s` |
@@ -67,7 +67,7 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 | `bresume` | job IDs, `-J`, `-q`, `-u`; PSUSP returns to PEND, USUSP continues |
 | `bwait` | job IDs, `-J`, `-u`, `-a`; exits with the first failing job's status |
 | `bpeek` | job IDs, `-J`, `-u`; prints each job's output then error text so far |
-| `bmod` | job IDs with `-J` (rename), `-q`, `-n`, `-R`, `-M`, `-W`, `-w`, `-o`, `-e`, `-i`, `-P`, `-sp`; pending jobs only |
+| `bmod` | job IDs with `-J` (rename), `-q`, `-n`, `-R`, `-M`, `-W`, `-w`, `-o`/`-oo`, `-e`/`-eo`, `-i`, `-P`, `-sp`; pending jobs only |
 | `bacct` | job IDs, `-l`, `-a`, `-u`, `-J`, `-V`; finished jobs in the `LSB_BHIST_HOURS` window |
 | `bqueues` | queue names, `-l`, `-w`, `-V` |
 | `bhosts` | host names, `-l`, `-w`, `-V` |
@@ -148,9 +148,11 @@ mount, and UTS namespaces. The daemon checks this configuration at startup.
 - Each job runs on one host. `span[hosts=1]` is supported.
 - CPU slots are accounted, not partitioned; memory requests are accounted,
   and `-M` is enforced with `ulimit -v`.
-- The emulator appends to `-o`/`-e` files as the job runs by default
-  (`LSB_STDOUT_DIRECT=Y`). With `N`, it appends buffered output when the
-  job finishes. The per-job spool serves `bpeek` in both modes.
+- The emulator writes to `-o`/`-oo` and `-e`/`-eo` files as the job runs
+  by default (`LSB_STDOUT_DIRECT=Y`). With `N`, it writes buffered output
+  when the job finishes. `-o`/`-e` append and `-oo`/`-eo` truncate; without
+  `-e`/`-eo`, standard error is merged into the `-o`/`-oo` target. The
+  per-job spools serve `bpeek` in both modes.
 - `-W` is accepted and enforced, but only whole minutes (LSF's
   `[hour:]minute`).
 - The emulator enforces `QJOB_LIMIT`, `UJOB_LIMIT` and `USERS`, and applies

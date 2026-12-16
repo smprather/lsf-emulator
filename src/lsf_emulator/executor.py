@@ -101,6 +101,8 @@ def spawn(
     stderr_path: Path,
     stdout_destination: Path | None = None,
     stderr_destination: Path | None = None,
+    stdout_overwrite: bool = False,
+    stderr_overwrite: bool = False,
     command: list[str] | None = None,
 ) -> Spawned:
     """Start ``script_path`` in a new process group with its streams redirected.
@@ -115,11 +117,24 @@ def spawn(
     file_actions = [(os.POSIX_SPAWN_OPEN, 0, str(stdin_path), os.O_RDONLY, 0o666)]
     writers = []
     output_writers = []
+    streams = (
+        (1, stdout_path, stdout_destination, stdout_overwrite),
+        (2, stderr_path, stderr_destination, stderr_overwrite),
+    )
+    # An overwrite target shared by both streams is truncated exactly once,
+    # before either writer starts; all handles then append to the file.
+    overwrite_targets: dict[Path, bool] = {}
+    for _fd, _spool, destination, overwrite in streams:
+        if destination is not None:
+            overwrite_targets[destination] = (
+                overwrite_targets.get(destination, False) or overwrite
+            )
+    for destination, overwrite in overwrite_targets.items():
+        if overwrite:
+            with destination.open("wb"):
+                pass
     with contextlib.ExitStack() as cleanup, contextlib.ExitStack() as child_fds:
-        for fd, spool, destination in (
-            (1, stdout_path, stdout_destination),
-            (2, stderr_path, stderr_destination),
-        ):
+        for fd, spool, destination, _overwrite in streams:
             if destination is None:
                 file_actions.append((
                     os.POSIX_SPAWN_OPEN, fd, str(spool),
@@ -127,7 +142,7 @@ def spawn(
                 ))
                 continue
             # The destination may be shared by many jobs. Keep a separate
-            # spool for bpeek and open the user's file in append mode.
+            # spool for bpeek and append to the user's file.
             files = cleanup.enter_context(contextlib.ExitStack())
             target = files.enter_context(destination.open("ab"))
             capture = files.enter_context(spool.open("wb"))

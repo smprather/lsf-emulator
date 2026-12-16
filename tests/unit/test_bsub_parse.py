@@ -142,3 +142,74 @@ def test_malformed_bsub_directive_fails_loudly():
     with pytest.raises(LsfError) as excinfo:
         parse_bsub([], "#!/bin/sh\n#BSUB -J 'unclosed\necho hi\n")
     assert excinfo.value.message == "Bad #BSUB directive. Job not submitted."
+
+
+def test_overwrite_output_options_set_paths_and_modes():
+    opts = parse_bsub(["-oo", "out.log", "-eo", "err.log", "true"], None)
+    assert opts.stdout == "out.log"
+    assert opts.stdout_overwrite is True
+    assert opts.stderr == "err.log"
+    assert opts.stderr_overwrite is True
+
+
+def test_append_output_options_leave_overwrite_modes_false():
+    opts = parse_bsub(["-o", "out.log", "-e", "err.log", "true"], None)
+    assert opts.stdout == "out.log"
+    assert opts.stdout_overwrite is False
+    assert opts.stderr == "err.log"
+    assert opts.stderr_overwrite is False
+
+
+@pytest.mark.parametrize(
+    "argv, path, overwrite",
+    [
+        (["-o", "a", "-oo", "b"], "b", True),
+        (["-oo", "a", "-o", "b"], "b", False),
+        (["-oo", "a", "-oo", "b"], "b", True),
+    ],
+)
+def test_last_stdout_option_wins_within_one_source(argv, path, overwrite):
+    opts = parse_bsub([*argv, "true"], None)
+    assert opts.stdout == path
+    assert opts.stdout_overwrite is overwrite
+
+
+def test_last_stderr_option_wins_within_one_source():
+    opts = parse_bsub(["-eo", "a", "-e", "b", "true"], None)
+    assert (opts.stderr, opts.stderr_overwrite) == ("b", False)
+    opts = parse_bsub(["-e", "a", "-eo", "b", "true"], None)
+    assert (opts.stderr, opts.stderr_overwrite) == ("b", True)
+
+
+def test_cli_stream_options_override_directives_across_aliases():
+    script = "#!/bin/sh\n#BSUB -o a\n#BSUB -e e1\necho hi\n"
+    opts = parse_bsub(["-oo", "b", "-eo", "e2"], script)
+    assert (opts.stdout, opts.stdout_overwrite) == ("b", True)
+    assert (opts.stderr, opts.stderr_overwrite) == ("e2", True)
+
+    script = "#!/bin/sh\n#BSUB -oo a\n#BSUB -eo e1\necho hi\n"
+    opts = parse_bsub(["-o", "b", "-e", "e2"], script)
+    assert (opts.stdout, opts.stdout_overwrite) == ("b", False)
+    assert (opts.stderr, opts.stderr_overwrite) == ("e2", False)
+
+
+def test_last_output_option_wins_across_directive_lines():
+    script = (
+        "#!/bin/sh\n#BSUB -o a\n#BSUB -oo b\n"
+        "#BSUB -eo e1\n#BSUB -e e2\necho hi\n"
+    )
+    opts = parse_bsub([], script)
+    assert (opts.stdout, opts.stdout_overwrite) == ("b", True)
+    assert (opts.stderr, opts.stderr_overwrite) == ("e2", False)
+
+
+def test_outdir_default_only_fills_a_stream_without_explicit_option():
+    opts = parse_bsub(["-outdir", "out", "-oo", "mine.out", "true"], None)
+    assert (opts.stdout, opts.stdout_overwrite) == ("mine.out", True)
+    assert opts.stderr.endswith("/out/%J.%I.err")
+    assert opts.stderr_overwrite is False
+
+    opts = parse_bsub(["-outdir", "out", "-eo", "mine.err", "true"], None)
+    assert opts.stdout.endswith("/out/%J.%I.out")
+    assert opts.stdout_overwrite is False
+    assert (opts.stderr, opts.stderr_overwrite) == ("mine.err", True)

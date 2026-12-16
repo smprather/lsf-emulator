@@ -29,11 +29,16 @@ _MEMORY_RE = re.compile(r"(\d+(?:\.\d+)?)([A-Za-z]*)")
 
 #: Options that take a value; everything else starting with "-" is rejected.
 _VALUE_OPTIONS = {
-    "-J", "-q", "-n", "-R", "-M", "-W", "-o", "-e", "-P", "-i", "-sp",
-    "-cwd", "-outdir", "-w",
+    "-J", "-q", "-n", "-R", "-M", "-W", "-o", "-oo", "-e", "-eo",
+    "-P", "-i", "-sp", "-cwd", "-outdir", "-w",
 }
 #: Options that are flags.
 _FLAG_OPTIONS = {"-K"}
+#: Alternative spellings for one stream; the last option in a group wins.
+_STREAM_OPTION_GROUPS = (
+    frozenset({"-o", "-oo"}),
+    frozenset({"-e", "-eo"}),
+)
 
 
 @dataclass(frozen=True)
@@ -60,6 +65,8 @@ class BsubOptions:
     command: str | None
     script: str | None
     resource_requirement: str = ""
+    stdout_overwrite: bool = False
+    stderr_overwrite: bool = False
 
 
 def parse_job_name_option(text: str) -> JobName:
@@ -160,7 +167,7 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
         script = stdin_text
         # Directives are defaults: the command line is applied after them.
         directive_values, directive_flags, _ = _parse_tokens(bsub_directives(script))
-        values = {**directive_values, **values}
+        values = _merge_values(directive_values, values)
         flags = flags | directive_flags
     command = " ".join(command_tokens) if command_tokens else None
     mem_request, mem_request_unit = (
@@ -179,6 +186,14 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
     outdir = (
         os.path.abspath(values["-outdir"]) if "-outdir" in values else None
     )
+    # -outdir supplies the default output and error files; an explicit
+    # -o/-oo or -e/-eo for the same stream wins.
+    stdout, stdout_overwrite = _stream_option(values, "-o", "-oo")
+    stderr, stderr_overwrite = _stream_option(values, "-e", "-eo")
+    if stdout is None and outdir is not None:
+        stdout = f"{outdir}/%J.%I.out"
+    if stderr is None and outdir is not None:
+        stderr = f"{outdir}/%J.%I.err"
     return BsubOptions(
         job_name=parse_job_name(values["-J"]) if "-J" in values else JobName("", None, 0),
         queue=values.get("-q"),
@@ -191,10 +206,8 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
             _runtime_limit(values["-W"]) if "-W" in values else None
         ),
         project=values.get("-P", "default"),
-        # -outdir supplies the default output and error files; an explicit
-        # -o or -e for the same stream wins.
-        stdout=values.get("-o") or (f"{outdir}/%J.%I.out" if outdir else None),
-        stderr=values.get("-e") or (f"{outdir}/%J.%I.err" if outdir else None),
+        stdout=stdout,
+        stderr=stderr,
         stdin=(
             os.path.abspath(values["-i"]) if "-i" in values else None
         ),
@@ -205,6 +218,8 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
         command=command,
         script=script,
         resource_requirement=values.get("-R", ""),
+        stdout_overwrite=stdout_overwrite,
+        stderr_overwrite=stderr_overwrite,
     )
 
 
@@ -223,7 +238,7 @@ def _parse_tokens(tokens: list[str]) -> tuple[dict[str, str], set[str], list[str
                 raise LsfError(
                     f"Option <{token}> requires an argument. Job not submitted."
                 )
-            values[token] = tokens[position + 1]
+            _set_value(values, token, tokens[position + 1])
             position += 2
             continue
         if token in _FLAG_OPTIONS:
@@ -235,6 +250,36 @@ def _parse_tokens(tokens: list[str]) -> tuple[dict[str, str], set[str], list[str
         command.extend(tokens[position:])
         break
     return values, flags, command
+
+
+def _set_value(values: dict[str, str], token: str, value: str) -> None:
+    """Store one option value, dropping another spelling of the same stream."""
+    for group in _STREAM_OPTION_GROUPS:
+        if token in group:
+            for other in group:
+                if other != token:
+                    values.pop(other, None)
+    values[token] = value
+
+
+def _merge_values(
+    defaults: dict[str, str], overrides: dict[str, str]
+) -> dict[str, str]:
+    merged = dict(defaults)
+    for token, value in overrides.items():
+        _set_value(merged, token, value)
+    return merged
+
+
+def _stream_option(
+    values: dict[str, str], append_key: str, overwrite_key: str
+) -> tuple[str | None, bool]:
+    """The resolved path and overwrite mode for one output stream."""
+    if overwrite_key in values:
+        return values[overwrite_key], True
+    if append_key in values:
+        return values[append_key], False
+    return None, False
 
 
 def _int(text: str, option: str) -> int:
@@ -287,6 +332,8 @@ def _bsub(argv: list[str]) -> int:
         project=opts.project,
         stdout=opts.stdout,
         stderr=opts.stderr,
+        stdout_overwrite=opts.stdout_overwrite,
+        stderr_overwrite=opts.stderr_overwrite,
         stdin_path=opts.stdin,
         cwd=opts.cwd,
         dependencies=opts.dependencies,

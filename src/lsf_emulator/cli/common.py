@@ -131,11 +131,14 @@ def parse_options(
     *,
     flag_options: set[str],
     value_options: set[str] | None = None,
+    conflicts: Iterable[frozenset[str]] = (),
 ) -> tuple[dict[str, str], set[str], list[str]]:
     """Split a cluster-view command line into values, flags and names.
 
     Anything that is not a known flag or value option fails loudly, matching
     the older commands: an unsupported option is never silently ignored.
+    Options in the same conflict group replace one another, so the last one
+    on the command line wins.
     """
     values: dict[str, str] = {}
     flags: set[str] = set()
@@ -147,6 +150,11 @@ def parse_options(
         if token in wanted:
             if position + 1 >= len(argv):
                 raise LsfError(f"Option <{token}> requires an argument.")
+            for group in conflicts:
+                if token in group:
+                    for other in group:
+                        if other != token:
+                            values.pop(other, None)
             values[token] = argv[position + 1]
             position += 2
             continue

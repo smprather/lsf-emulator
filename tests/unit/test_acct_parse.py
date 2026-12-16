@@ -44,3 +44,21 @@ def test_bmod_without_changes_fails():
 def test_bmod_bad_slots_fails():
     with pytest.raises(LsfError, match="Invalid value"):
         build_fields(parse_bmod(["-n", "0", "7"]).values, "MB")
+
+
+def test_bmod_overwrite_output_options():
+    opts = parse_bmod(["-oo", "out.log", "-eo", "err.log", "7"])
+    fields = build_fields(opts.values, "MB")
+    assert fields["stdout"] == "out.log"
+    assert fields["stdout_overwrite"] is True
+    assert fields["stderr"] == "err.log"
+    assert fields["stderr_overwrite"] is True
+
+
+def test_bmod_last_output_option_wins():
+    opts = parse_bmod(["-oo", "a", "-o", "b", "-eo", "c", "-e", "d", "7"])
+    fields = build_fields(opts.values, "MB")
+    assert fields["stdout"] == "b"
+    assert fields["stdout_overwrite"] is False
+    assert fields["stderr"] == "d"
+    assert fields["stderr_overwrite"] is False

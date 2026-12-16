@@ -271,6 +271,8 @@ class Daemon:
         # the daemon's own working directory is unrelated, so make them absolute.
         stdout_pattern = _absolute_pattern(args.get("stdout"), cwd)
         stderr_pattern = _absolute_pattern(args.get("stderr"), cwd)
+        stdout_overwrite = bool(args.get("stdout_overwrite", False))
+        stderr_overwrite = bool(args.get("stderr_overwrite", False))
         stdin_pattern = _absolute_pattern(args.get("stdin_path"), cwd)
         resolved_cwds: dict[int, str] = {}
         for index in elements:
@@ -326,6 +328,8 @@ class Daemon:
                     stdin_path=stdin_pattern,
                     stdout_path=stdout_pattern,
                     stderr_path=stderr_pattern,
+                    stdout_overwrite=stdout_overwrite,
+                    stderr_overwrite=stderr_overwrite,
                     output_spool=str(job_dir / "stdout"),
                     error_spool=str(job_dir / "stderr"),
                     pgid=None,
@@ -485,7 +489,8 @@ class Daemon:
                 return None
             fields["queue"] = requested["queue"]
         for key in ("name", "slots", "mem_request_mb", "mem_limit_mb",
-                    "runtime_limit_s", "project", "priority", "resource_requirement"):
+                    "runtime_limit_s", "project", "priority", "resource_requirement",
+                    "stdout_overwrite", "stderr_overwrite"):
             if key in requested:
                 fields[key] = requested[key]
         if "dependencies" in requested:
@@ -843,18 +848,28 @@ class Daemon:
             stdout_target = None
         if stderr_target == stderr_spool:
             stderr_target = None
+        stdout_overwrite = job.stdout_overwrite
+        stderr_overwrite = job.stderr_overwrite
+        # Without an explicit -e/-eo, stderr is merged into the stdout target.
+        if stderr_target is None and stdout_target is not None:
+            stderr_target = stdout_target
+            stderr_overwrite = stdout_overwrite
         stdin_path = self._job_path(job, job.stdin_path) or Path(os.devnull)
         # With LSB_STDOUT_DIRECT=N the process writes to spool files that are
         # copied to the requested paths when it finishes.
         spawn_stdout, spawn_stderr = stdout_spool, stderr_spool
-        copies: list[tuple[Path, Path, Path]] = []
+        copies: list[tuple[Path, Path, Path, bool]] = []
         if not self.settings.stdout_direct:
             if stdout_target is not None:
                 spawn_stdout = job_dir / "stdout.tmp"
-                copies.append((spawn_stdout, stdout_spool, stdout_target))
+                copies.append(
+                    (spawn_stdout, stdout_spool, stdout_target, stdout_overwrite)
+                )
             if stderr_target is not None:
                 spawn_stderr = job_dir / "stderr.tmp"
-                copies.append((spawn_stderr, stderr_spool, stderr_target))
+                copies.append(
+                    (spawn_stderr, stderr_spool, stderr_target, stderr_overwrite)
+                )
         script_path = job_dir / "job.sh"
         script_path.write_text(
             executor.build_script(job.command, job.cwd, job.mem_limit_mb)
@@ -888,6 +903,8 @@ class Daemon:
             stderr_path=spawn_stderr,
             stdout_destination=stdout_target if self.settings.stdout_direct else None,
             stderr_destination=stderr_target if self.settings.stdout_direct else None,
+            stdout_overwrite=stdout_overwrite,
+            stderr_overwrite=stderr_overwrite,
             command=command,
         )
         self.store.set_status(
@@ -919,20 +936,15 @@ class Daemon:
         return Path(_expand_pattern(pattern, job.id, job.index, job.project, job.user))
 
     def _monitor(
-        self, job: Job, spawned: executor.Spawned, copies: list[tuple[Path, Path, Path]]
+        self, job: Job, spawned: executor.Spawned,
+        copies: list[tuple[Path, Path, Path, bool]],
     ) -> None:
         result = executor.wait(spawned.pid)
         now = time.time()
         for writer in spawned.output_writers:
             # A background descendant can retain a pipe after the job exits.
             writer.join(timeout=self.KILL_GRACE)
-        for source, spool, target in copies:
-            try:
-                source.replace(spool)
-                with spool.open("rb") as output, target.open("ab") as destination:
-                    shutil.copyfileobj(output, destination)
-            except OSError:
-                logging.exception("failed to append job output to %s", target)
+        self._finish_output_copies(copies)
         key = (job.id, job.index)
         with self._lock:
             reason = self._signalled.pop(key, "")
@@ -958,6 +970,37 @@ class Daemon:
         with self._lock:
             with contextlib.suppress(ValueError):
                 self._monitors.remove(threading.current_thread())
+
+    @staticmethod
+    def _finish_output_copies(
+        copies: list[tuple[Path, Path, Path, bool]],
+    ) -> None:
+        """Move buffered streams to spools and copy them to their targets.
+
+        Streams sharing a target are written together and an overwrite target
+        is truncated once, so neither stream clobbers the other.
+        """
+        entries_by_target: dict[Path, list[tuple[Path, Path]]] = {}
+        overwrite_by_target: dict[Path, bool] = {}
+        for source, spool, target, overwrite in copies:
+            entries_by_target.setdefault(target, []).append((source, spool))
+            overwrite_by_target[target] = (
+                overwrite_by_target.get(target, False) or overwrite
+            )
+        for target, entries in entries_by_target.items():
+            for source, spool in entries:
+                try:
+                    source.replace(spool)
+                except OSError:
+                    logging.exception("failed to move job output into %s", spool)
+            mode = "wb" if overwrite_by_target[target] else "ab"
+            try:
+                with target.open(mode) as destination:
+                    for _source, spool in entries:
+                        with spool.open("rb") as output:
+                            shutil.copyfileobj(output, destination)
+            except OSError:
+                logging.exception("failed to write job output to %s", target)
 
     @staticmethod
     def _signal_reason(result: executor.JobExit) -> str:

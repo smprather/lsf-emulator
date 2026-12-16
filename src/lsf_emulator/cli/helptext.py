@@ -10,8 +10,8 @@ supports `-V` where the command's parser does.
 #: uses this to skip option values while looking for a help request.
 HELP_VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "bsub": frozenset(
-        {"-J", "-q", "-n", "-R", "-M", "-W", "-w", "-o", "-e", "-i",
-         "-cwd", "-outdir", "-P", "-sp"}
+        {"-J", "-q", "-n", "-R", "-M", "-W", "-w", "-o", "-oo", "-e", "-eo",
+         "-i", "-cwd", "-outdir", "-P", "-sp"}
     ),
     "bjobs": frozenset({"-u", "-J", "-o"}),
     "bhist": frozenset({"-u"}),
@@ -21,7 +21,8 @@ HELP_VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "bwait": frozenset({"-J", "-u"}),
     "bpeek": frozenset({"-J", "-u"}),
     "bmod": frozenset(
-        {"-J", "-q", "-n", "-R", "-M", "-W", "-w", "-o", "-e", "-i", "-P", "-sp"}
+        {"-J", "-q", "-n", "-R", "-M", "-W", "-w", "-o", "-oo", "-e", "-eo",
+         "-i", "-P", "-sp"}
     ),
     "bacct": frozenset({"-J", "-u"}),
 }
@@ -49,8 +50,11 @@ directives in a job script read from standard input.
   -W [hour:]minute        Runtime limit
   -w expression           Dependency: done(id), ended(id) or exit(id,N),
                           combined with &&, ||, ! and parentheses
-  -o file                 Standard output file (%J, %I, %P, %U, %G patterns)
-  -e file                 Standard error file
+  -o file                 Standard output file, append (%J, %I, %P, %U, %G)
+  -oo file                Standard output file, overwrite; without -e/-eo,
+                          standard error goes here too
+  -e file                 Standard error file, append
+  -eo file                Standard error file, overwrite
   -i file                 Standard input file
   -cwd dir                Working directory for the job
   -outdir dir             Output/error files named %J.%I.out and %J.%I.err
@@ -176,8 +180,10 @@ modified. All options are optional, but at least one change is required.
   -M limit                New hard memory limit
   -W [hour:]minute        New runtime limit (0 clears it)
   -w expression           New dependency expression (empty clears it)
-  -o file                 New standard output file
-  -e file                 New standard error file
+  -o file                 New standard output file, append
+  -oo file                New standard output file, overwrite
+  -e file                 New standard error file, append
+  -eo file                New standard error file, overwrite
   -i file                 New standard input file
   -P project              New project name
   -sp priority            New user job priority
