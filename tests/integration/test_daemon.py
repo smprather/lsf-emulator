@@ -279,7 +279,7 @@ def test_sigterm_stops_the_daemon_and_terminates_its_job(
 def test_version_prints_the_emulator_identity(root_env, run_cli):
     result = run_cli("lsf_emulator.admin", "version")
     assert result.returncode == 0
-    assert result.stdout == "lsf-emulator 0.2.0 (LSF emulator)\n"
+    assert result.stdout == "lsf-emulator 0.3.0 (LSF emulator)\n"
 
 
 def test_restart_starts_a_new_pid(root_env, run_cli):

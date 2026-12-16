@@ -180,9 +180,9 @@ def test_busers_long_labels_each_field():
 
 def test_lsid_text_is_honest_about_the_emulator():
     assert lsid_text(
-        version="0.2.0", cluster_name="test", master_name="myhost"
+        version="0.3.0", cluster_name="test", master_name="myhost"
     ) == (
-        "LSF emulator 0.2.0\n"
+        "LSF emulator 0.3.0\n"
         "My cluster name is test\n"
         "My master name is myhost"
     )
