@@ -95,7 +95,8 @@ CPU.
 A job that stays pending past its pending time limit moves to `EXIT` with
 reason `pending time limit reached`. Set the limit with
 `bsub -ptl [hour:]minute` (job-level; `0` disables it) or the queue's
-`PEND_TIME_LIMIT`; `bmod -ptl` changes it and `bmod -ptln` clears it.
+`PEND_TIME_LIMIT`; `bmod -ptl` changes it and `bmod -ptln` clears the
+job-level limit so the queue's applies.
 
 Unsupported options fail loudly with an error; they are never silently
 ignored.

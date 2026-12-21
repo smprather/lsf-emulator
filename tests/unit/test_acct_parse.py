@@ -68,7 +68,7 @@ def test_bmod_sets_and_clears_the_pending_time_limit():
     fields = build_fields(parse_bmod(["-ptl", "1:30", "7"]).values, "MB")
     assert fields["pending_limit_s"] == 5400
     fields = build_fields(parse_bmod(["-ptln", "7"]).values, "MB")
-    assert fields["pending_limit_s"] == 0
+    assert fields["pending_limit_s"] is None
 
 
 def test_bmod_bad_pending_time_limit_fails():

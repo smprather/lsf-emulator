@@ -80,6 +80,17 @@ def test_destination_through_a_symlink_into_a_hidden_path_is_blocked(hidden_inst
     assert not (hidden / "linked.log").exists()
 
 
+def test_hidden_output_keeps_requested_paths_in_the_environment(hidden_instance):
+    root, cli, hidden = hidden_instance
+    out, err = hidden / "out.log", hidden / "err.log"
+    result = cli(
+        BSUB, "-K", "-oo", str(out), "-eo", str(err),
+        'sh -c \'printf "%s\\n%s\\n" "$LSB_OUTPUTFILE" "$LSB_ERRORFILE"\'',
+    )
+    assert result.returncode == 0, result.stderr
+    assert cli(BPEEK, "1").stdout.splitlines() == [str(out), str(err)]
+
+
 def test_symlink_inside_hidden_cannot_reach_outside(hidden_instance):
     root, cli, hidden = hidden_instance
     visible = root / "visible"
