@@ -10,7 +10,7 @@ supports `-V` where the command's parser does.
 #: uses this to skip option values while looking for a help request.
 HELP_VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "bsub": frozenset(
-        {"-J", "-q", "-n", "-R", "-M", "-W", "-w", "-o", "-oo", "-e", "-eo",
+        {"-J", "-q", "-n", "-R", "-M", "-W", "-ptl", "-w", "-o", "-oo", "-e", "-eo",
          "-i", "-cwd", "-outdir", "-P", "-sp"}
     ),
     "bjobs": frozenset({"-u", "-J", "-o"}),
@@ -48,6 +48,8 @@ directives in a job script read from standard input.
                          Host selection, memory request and single-host span
   -M limit                Hard memory limit (enforced with ulimit -v)
   -W [hour:]minute        Runtime limit
+  -ptl [hour:]minute      Pending time limit; a job still PEND at the limit
+                          is terminated
   -w expression           Dependency: done(id), ended(id) or exit(id,N),
                           combined with &&, ||, ! and parentheses
   -o file                 Standard output file, append (%J, %I, %P, %U, %G)

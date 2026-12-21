@@ -53,6 +53,14 @@ def test_bsub_submits_and_reports_the_job_id(instance):
     assert wait_finished(root, 1) is not None
 
 
+def test_bsub_stores_the_pending_time_limit(instance):
+    root, cli = instance
+    result = cli("lsf_emulator.cli.bsub", "-ptl", "1:30", "sleep", "30")
+    assert result.returncode == 0, result.stderr
+    assert job_of(root, 1).pending_limit_s == 5400
+    cli("lsf_emulator.cli.bkill", "1")
+
+
 def test_bsub_rejects_an_unknown_queue(instance):
     _, cli = instance
     result = cli("lsf_emulator.cli.bsub", "-q", "nosuch", "echo", "hi")

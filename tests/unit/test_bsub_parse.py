@@ -20,6 +20,7 @@ def test_defaults_with_a_plain_command():
     assert opts.mem_request_mb == 0
     assert opts.mem_limit_mb is None
     assert opts.runtime_limit_s is None
+    assert opts.pending_limit_s is None
     assert opts.stdout is None
     assert opts.stderr is None
     assert opts.wait is False
@@ -131,6 +132,21 @@ def test_runtime_limit_hours_and_minutes():
 
 def test_runtime_limit_zero_means_no_limit():
     assert parse_bsub(["-W", "0", "x"], None).runtime_limit_s is None
+
+
+def test_pending_time_limit_is_parsed():
+    assert parse_bsub(["-ptl", "1", "x"], None).pending_limit_s == 60
+    assert parse_bsub(["-ptl", "1:30", "x"], None).pending_limit_s == 5400
+    assert parse_bsub(["-ptl", "90", "x"], None).pending_limit_s == 5400
+
+
+def test_pending_time_limit_zero_is_explicitly_no_limit():
+    assert parse_bsub(["-ptl", "0", "x"], None).pending_limit_s == 0
+
+
+def test_invalid_pending_time_limit_fails_loudly():
+    with pytest.raises(LsfError, match="Invalid pending time limit"):
+        parse_bsub(["-ptl", "soon", "x"], None)
 
 
 def test_queue_directive_in_a_script_is_the_queue():

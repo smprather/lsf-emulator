@@ -64,6 +64,7 @@ class Job:
     stdout_overwrite: bool = False
     stderr_overwrite: bool = False
     output_note: str = ""
+    pending_limit_s: int | None = None
 
     def display_id(self) -> str:
         """The ID LSF shows: ``12`` for a job, ``12[4]`` for an array element."""

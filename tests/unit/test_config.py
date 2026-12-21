@@ -15,6 +15,7 @@ from lsf_emulator.config import (
     parse_lsb_hosts,
     parse_lsb_params,
     parse_lsb_queues,
+    parse_minutes,
     write_default_config,
 )
 from lsf_emulator.errors import LsfError
@@ -283,6 +284,30 @@ def test_parse_lsb_queues_reads_a_block():
         ),
         QueueConfig(name="long", priority=10, max_jobs=100),
     )
+
+
+def test_parse_minutes_accepts_hour_minute_and_plain_minutes():
+    assert parse_minutes("90") == 90
+    assert parse_minutes("1:30") == 90
+    assert parse_minutes("0") == 0
+    with pytest.raises(ValueError):
+        parse_minutes("1:2:3")
+    with pytest.raises(ValueError):
+        parse_minutes("-1")
+
+
+def test_parse_lsb_queues_reads_a_pending_time_limit():
+    (queue,) = parse_lsb_queues(
+        "Begin Queue\nQUEUE_NAME = q\nPEND_TIME_LIMIT = 1:30\nEnd Queue\n"
+    )
+    assert queue.pend_time_limit_s == 5400
+
+
+def test_parse_lsb_queues_rejects_a_bad_pending_time_limit():
+    with pytest.raises(LsfError, match="PEND_TIME_LIMIT"):
+        parse_lsb_queues(
+            "Begin Queue\nQUEUE_NAME = q\nPEND_TIME_LIMIT = soon\nEnd Queue\n"
+        )
 
 
 def test_parse_lsb_queues_unlimited_limits_mean_none():

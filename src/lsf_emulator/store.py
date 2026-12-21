@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     stderr_path TEXT,
     stderr_overwrite INTEGER NOT NULL DEFAULT 0,
     output_note TEXT NOT NULL DEFAULT '',
+    pending_limit_s INTEGER,
     output_spool TEXT NOT NULL,
     error_spool TEXT NOT NULL,
     pgid INTEGER,
@@ -108,6 +109,7 @@ _JOB_FIELDS = (
     "stderr_path",
     "stderr_overwrite",
     "output_note",
+    "pending_limit_s",
     "output_spool",
     "error_spool",
     "pgid",
@@ -172,6 +174,7 @@ def _job_values(job: Job) -> tuple:
         job.stderr_path,
         job.stderr_overwrite,
         job.output_note,
+        job.pending_limit_s,
         job.output_spool,
         job.error_spool,
         job.pgid,
@@ -222,6 +225,7 @@ class Store:
                 ("stdout_overwrite", "INTEGER NOT NULL DEFAULT 0"),
                 ("stderr_overwrite", "INTEGER NOT NULL DEFAULT 0"),
                 ("output_note", "TEXT NOT NULL DEFAULT ''"),
+                ("pending_limit_s", "INTEGER"),
             ):
                 if column not in columns:
                     self._conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
