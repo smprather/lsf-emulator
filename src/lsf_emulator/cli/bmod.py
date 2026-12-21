@@ -58,7 +58,7 @@ def parse_bmod(argv: list[str]) -> BmodOptions:
     )
     if "-ptln" in flags:
         values.pop("-ptl", None)
-        values["-ptl"] = "0"
+        values["-ptl"] = ""
     if not values:
         raise LsfError("No modification specified.")
     return BmodOptions(ids=parse_job_ids(names), values=values)
@@ -92,12 +92,15 @@ def build_fields(values: dict[str, str], unit: str) -> dict[str, object]:
         except LsfError:
             raise LsfError(f"Invalid runtime limit {values['-W']}.") from None
     if "-ptl" in values:
-        try:
-            fields["pending_limit_s"] = parse_pending_limit(values["-ptl"])
-        except LsfError:
-            raise LsfError(
-                f"Invalid pending time limit {values['-ptl']}."
-            ) from None
+        if not values["-ptl"]:
+            fields["pending_limit_s"] = None
+        else:
+            try:
+                fields["pending_limit_s"] = parse_pending_limit(values["-ptl"])
+            except LsfError:
+                raise LsfError(
+                    f"Invalid pending time limit {values['-ptl']}."
+                ) from None
     if "-oo" in values:
         fields["stdout"] = values["-oo"]
         fields["stdout_overwrite"] = True

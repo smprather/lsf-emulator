@@ -181,8 +181,8 @@ modified. All options are optional, but at least one change is required.
   -R "rusage[mem=N]"      New memory request
   -M limit                New hard memory limit
   -W [hour:]minute        New runtime limit (0 clears it)
-  -ptl [hour:]minute      New pending time limit (0 clears it)
-  -ptln                   Clear the pending time limit
+  -ptl [hour:]minute      New pending time limit (0 disables it)
+  -ptln                   Clear the job limit (inherit the queue's)
   -w expression           New dependency expression (empty clears it)
   -o file                 New standard output file, append
   -oo file                New standard output file, overwrite
