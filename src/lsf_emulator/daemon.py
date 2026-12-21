@@ -863,12 +863,20 @@ class Daemon:
             stdout_path=str(stdout_target or stdout_spool),
             stderr_path=str(stderr_target or stderr_spool),
         )
-        if stdout_target is not None and _hidden_by_host(host, stdout_target):
+        hidden_outputs = list(dict.fromkeys(
+            target for target in (stdout_target, stderr_target)
+            if target is not None and _hidden_by_host(host, target)
+        ))
+        if stdout_target is not None and stdout_target in hidden_outputs:
             stdout_target = None
             stdout_overwrite = False
-        if stderr_target is not None and _hidden_by_host(host, stderr_target):
+        if stderr_target is not None and stderr_target in hidden_outputs:
             stderr_target = None
             stderr_overwrite = False
+        if hidden_outputs:
+            note = _output_note(host, hidden_outputs)
+            self.store.set_output_note(job.id, job.index, note)
+            self.store.add_event(job.id, job.index, now, "output", note)
         # With LSB_STDOUT_DIRECT=N the process writes to spool files that are
         # copied to the requested paths when it finishes.
         spawn_stdout, spawn_stderr = stdout_spool, stderr_spool
@@ -1116,6 +1124,12 @@ def _hidden_by_host(host: HostConfig, path: Path) -> bool:
     except OSError:
         return False
     return any(resolved.is_relative_to(hidden) for hidden in host.hidden_paths)
+
+
+def _output_note(host: HostConfig, paths: list[Path]) -> str:
+    label = "Output file" if len(paths) == 1 else "Output files"
+    listed = ", ".join(f"<{path}>" for path in paths)
+    return f"{label} {listed} could not be created on execution host <{host.name}>"
 
 
 def _expand_pattern(pattern: str, job_id: int, index: int, project: str, user: str) -> str:
