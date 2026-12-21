@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from . import __version__, EMULATOR_NAME
 from .errors import LsfError
 from .hostload import HostLoad
-from .models import FINISHED, PEND, PSUSP, Job
+from .models import EXIT, FINISHED, PEND, PSUSP, Job
 
 #: The bjobs columns and their fixed widths, in LSF's default layout.
 _BJOBS_COLUMNS = (
@@ -241,6 +241,8 @@ def _completion(job: Job) -> str:
             text = f"Terminated by signal {_signal_name(job.term_signal)}."
     elif job.exit_code:
         text = f"Exited with exit code {job.exit_code}."
+    elif job.status == EXIT and job.reason:
+        text = f"Killed: {job.reason}."
     else:
         text = "Done successfully."
     if job.cpu_s is not None:

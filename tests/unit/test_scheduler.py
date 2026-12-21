@@ -2,7 +2,14 @@
 
 from lsf_emulator.config import HostConfig, QueueConfig
 from lsf_emulator.models import PEND, RUN, Job
-from lsf_emulator.scheduler import Capacity, capacity, choose, dispatch_order, pending_reason
+from lsf_emulator.scheduler import (
+    Capacity,
+    capacity,
+    choose,
+    dispatch_order,
+    effective_pending_limit,
+    pending_reason,
+)
 
 
 def make_job(**overrides):
@@ -174,3 +181,11 @@ def test_user_slot_cap_counts_only_usage_in_the_selected_queue():
     queues = {"normal": QueueConfig(name="normal", ujob_limit=2)}
     assert pending_reason(make_job(), cap, queues) == ""
     assert pending_reason(make_job(slots=2), cap, queues) == "User job limit reached"
+
+
+def test_effective_pending_limit_prefers_the_job_then_the_queue():
+    queue = QueueConfig(name="normal", pend_time_limit_s=600)
+    assert effective_pending_limit(make_job(pending_limit_s=120), queue) == 120
+    assert effective_pending_limit(make_job(pending_limit_s=0), queue) is None
+    assert effective_pending_limit(make_job(), queue) == 600
+    assert effective_pending_limit(make_job(), None) is None
