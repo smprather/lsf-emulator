@@ -48,13 +48,16 @@ from .models import (
 from .patterns import substitute
 from .protocol import decode, encode, response_error, response_ok
 from .resources import validate_selection
-from .scheduler import dependency_selectors, placements
+from .scheduler import dependency_selectors, effective_pending_limit, placements
 from .store import Store
 
 #: How long `start` waits for the daemon to accept connections.
 START_TIMEOUT = 10.0
 
 _POLL_INTERVAL = 0.05
+
+#: The exit reason LSF shows when a job stays pending past its limit.
+_PENDING_LIMIT_REASON = "pending time limit reached"
 
 
 @dataclass(frozen=True)
@@ -798,6 +801,7 @@ class Daemon:
                 now = time.time()
                 try:
                     self.dispatch_once(now)
+                    self.check_pending_limits(now)
                     self.check_runtime_limits(now)
                 except Exception:
                     logging.exception("scheduler tick failed")
@@ -1027,6 +1031,22 @@ class Daemon:
             return signal.Signals(result.term_signal).name
         except ValueError:
             return f"signal {result.term_signal}"
+
+    def check_pending_limits(self, now: float) -> int:
+        """EXIT jobs whose accumulated PEND time reached their limit."""
+        queues = {queue.name: queue for queue in self.settings.queues}
+        expired = 0
+        for job in self.store.list_jobs(statuses=(PEND,)):
+            limit = effective_pending_limit(job, queues.get(job.queue))
+            if not limit:
+                continue
+            pending_s = self.store.state_durations(job.id, job.index, now).get(PEND, 0.0)
+            if pending_s >= limit:
+                self.store.set_status(
+                    job.id, job.index, EXIT, now=now, reason=_PENDING_LIMIT_REASON,
+                )
+                expired += 1
+        return expired
 
     def check_runtime_limits(self, now: float) -> int:
         """TERM jobs past their runtime limit, KILLing those that linger."""

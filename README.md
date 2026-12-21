@@ -92,6 +92,11 @@ host's `MXJ` slot count from the row naming this host, or the `default` row;
 present, the defaults are one `normal` queue and this host with a slot per
 CPU.
 
+A job that stays pending past its pending time limit moves to `EXIT` with
+reason `pending time limit reached`. Set the limit with
+`bsub -ptl [hour:]minute` (job-level; `0` disables it) or the queue's
+`PEND_TIME_LIMIT`; `bmod -ptl` changes it and `bmod -ptln` clears it.
+
 Unsupported options fail loudly with an error; they are never silently
 ignored.
 

@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from lsf_emulator.models import EXIT, PEND, RUN, Job
+from lsf_emulator.models import EXIT, PEND, PSUSP, RUN, Job
 from lsf_emulator.store import Store
 
 
@@ -198,6 +198,13 @@ def test_state_durations_after_submit_run_exit(store):
 def test_state_durations_holds_current_state_for_never_started_job(store):
     store.add_job(make_job(id=1, submit_time=100.0))
     assert store.state_durations(1, 0, now=130.0) == {"PEND": 30.0}
+
+
+def test_state_durations_does_not_count_suspended_time_as_pending(store):
+    store.add_job(make_job(submit_time=0.0))
+    store.set_status(1, 0, PSUSP, now=10.0)
+    store.set_status(1, 0, PEND, now=20.0)
+    assert store.state_durations(1, 0, now=30.0)["PEND"] == 20.0
 
 
 def test_running_totals_counts_only_running_jobs(store):

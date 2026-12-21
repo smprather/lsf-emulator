@@ -141,6 +141,15 @@ def test_long_format_for_a_killed_job():
     assert "Killed by TERM_ADMIN." in block
 
 
+def test_long_format_for_a_pending_limit_exit():
+    job = make_job(
+        status=EXIT, reason="pending time limit reached",
+        end_time=FIXED_TIME + 3,
+    )
+    block = bjobs_long([job], host="h", home="/home/me")
+    assert "Killed: pending time limit reached." in block
+
+
 def test_long_format_reports_an_uncreatable_output_file():
     job = make_job(
         status=DONE,

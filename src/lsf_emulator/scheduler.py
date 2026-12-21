@@ -18,6 +18,16 @@ from .resources import selection
 _OCCUPYING = frozenset((RUN, USUSP, SSUSP))
 
 
+def effective_pending_limit(job: Job, queue: QueueConfig | None) -> int | None:
+    """The job's pending limit, inheriting the queue's when not set.
+
+    A job value of ``0`` explicitly means no limit and overrides the queue.
+    """
+    if job.pending_limit_s is not None:
+        return job.pending_limit_s or None
+    return queue.pend_time_limit_s if queue is not None else None
+
+
 @dataclass(frozen=True)
 class Capacity:
     """What is left on a host for new jobs.
