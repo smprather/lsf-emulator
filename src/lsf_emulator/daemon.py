@@ -855,6 +855,20 @@ class Daemon:
             stderr_target = stdout_target
             stderr_overwrite = stdout_overwrite
         stdin_path = self._job_path(job, job.stdin_path) or Path(os.devnull)
+        # Keep the requested paths in the job environment even when the
+        # execution host cannot create the files.
+        resolved = replace(
+            job,
+            stdin_path=str(stdin_path),
+            stdout_path=str(stdout_target or stdout_spool),
+            stderr_path=str(stderr_target or stderr_spool),
+        )
+        if stdout_target is not None and _hidden_by_host(host, stdout_target):
+            stdout_target = None
+            stdout_overwrite = False
+        if stderr_target is not None and _hidden_by_host(host, stderr_target):
+            stderr_target = None
+            stderr_overwrite = False
         # With LSB_STDOUT_DIRECT=N the process writes to spool files that are
         # copied to the requested paths when it finishes.
         spawn_stdout, spawn_stderr = stdout_spool, stderr_spool
@@ -873,12 +887,6 @@ class Daemon:
         script_path = job_dir / "job.sh"
         script_path.write_text(
             executor.build_script(job.command, job.cwd, job.mem_limit_mb)
-        )
-        resolved = replace(
-            job,
-            stdin_path=str(stdin_path),
-            stdout_path=str(stdout_target or stdout_spool),
-            stderr_path=str(stderr_target or stderr_spool),
         )
         env = executor.job_environment(
             self._base_environment(job_dir),
@@ -1097,6 +1105,17 @@ class _RequestHandler(socketserver.StreamRequestHandler):
         self.wfile.flush()
         if daemon.stopping:
             self.server.shutdown()
+
+
+def _hidden_by_host(host: HostConfig, path: Path) -> bool:
+    """Whether an emulated host's mount namespace hides ``path``."""
+    if not host.hidden_paths:
+        return False
+    try:
+        resolved = path.resolve(strict=False)
+    except OSError:
+        return False
+    return any(resolved.is_relative_to(hidden) for hidden in host.hidden_paths)
 
 
 def _expand_pattern(pattern: str, job_id: int, index: int, project: str, user: str) -> str:
