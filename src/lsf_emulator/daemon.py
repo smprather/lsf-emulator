@@ -330,6 +330,7 @@ class Daemon:
                     stderr_path=stderr_pattern,
                     stdout_overwrite=stdout_overwrite,
                     stderr_overwrite=stderr_overwrite,
+                    pending_limit_s=args.get("pending_limit_s"),
                     output_spool=str(job_dir / "stdout"),
                     error_spool=str(job_dir / "stderr"),
                     pgid=None,

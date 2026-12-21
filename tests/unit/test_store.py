@@ -99,6 +99,7 @@ def test_add_job_then_get_job_round_trips_every_field(store):
         stdout_path="/tmp/out",
         stderr_path="/tmp/err",
         output_note="Output file </x/out> could not be created on execution host <h>",
+        pending_limit_s=1800,
         output_spool="out spool",
         error_spool="err spool",
         pgid=1234,
@@ -252,12 +253,13 @@ def test_old_database_gets_new_columns(tmp_path):
     conn.execute("ALTER TABLE jobs DROP COLUMN cpu_s")
     conn.execute("ALTER TABLE jobs DROP COLUMN maxrss_kb")
     conn.execute("ALTER TABLE jobs DROP COLUMN output_note")
+    conn.execute("ALTER TABLE jobs DROP COLUMN pending_limit_s")
     conn.commit()
     conn.close()
 
     store = Store(path)  # reopening migrates it
     try:
         columns = {row[1] for row in store._conn.execute("PRAGMA table_info(jobs)")}
-        assert {"cpu_s", "maxrss_kb", "output_note"} <= columns
+        assert {"cpu_s", "maxrss_kb", "output_note", "pending_limit_s"} <= columns
     finally:
         store.close()

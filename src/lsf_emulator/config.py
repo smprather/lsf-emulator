@@ -85,6 +85,8 @@ class QueueConfig:
     #: ``PJOB_LIMIT`` / ``HJOB_LIMIT``: displayed by bqueues, not enforced.
     pjob_limit: int | None = None
     hjob_limit: int | None = None
+    #: ``PEND_TIME_LIMIT`` in seconds; None means no limit.
+    pend_time_limit_s: int | None = None
 
 
 def queue_allows_user(queue: QueueConfig, user: str) -> bool:
@@ -212,6 +214,22 @@ def _limit_value(raw: str | None, key: str, queue_name: str) -> int | None:
     return value or None
 
 
+def _pend_limit_value(raw: str | None, key: str, queue_name: str) -> int | None:
+    """A queue pending time limit in seconds; ``-``/``()``/``0`` mean none."""
+    if raw is None:
+        return None
+    text = _strip_comment(raw).strip()
+    if text in ("", "-", "()"):
+        return None
+    try:
+        minutes = parse_minutes(text)
+    except ValueError:
+        raise LsfError(
+            f"Invalid {key} value {raw!r} for queue <{queue_name}> in lsb.queues."
+        ) from None
+    return minutes * 60 or None
+
+
 def _queue_from_raw(raw: dict[str, str], seen: set[str]) -> QueueConfig:
     name = raw.get("QUEUE_NAME", "").strip()
     if not name:
@@ -246,6 +264,7 @@ def _queue_from_raw(raw: dict[str, str], seen: set[str]) -> QueueConfig:
         max_jobs=_limit_value(raw.get("MAX_JOBS"), "MAX_JOBS", name),
         pjob_limit=_limit_value(raw.get("PJOB_LIMIT"), "PJOB_LIMIT", name),
         hjob_limit=_limit_value(raw.get("HJOB_LIMIT"), "HJOB_LIMIT", name),
+        pend_time_limit_s=_pend_limit_value(raw.get("PEND_TIME_LIMIT"), "PEND_TIME_LIMIT", name),
     )
 
 
@@ -339,6 +358,23 @@ def parse_lsb_params(text: str) -> dict[str, str]:
         if pair is not None:
             params[pair[0]] = _strip_comment(pair[1]).strip()
     return params
+
+
+def parse_minutes(text: str) -> int:
+    """Minutes from LSF's ``[hour:]minute`` limit syntax."""
+    parts = text.split(":")
+    try:
+        if len(parts) == 1:
+            minutes = int(parts[0])
+        elif len(parts) == 2:
+            minutes = int(parts[0]) * 60 + int(parts[1])
+        else:
+            raise ValueError(text)
+    except ValueError:
+        raise ValueError(text) from None
+    if minutes < 0:
+        raise ValueError(text)
+    return minutes
 
 
 def memory_to_mb(value: int | float, unit: str) -> int:

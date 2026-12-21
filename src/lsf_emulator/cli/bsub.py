@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 
 from ..client import call
-from ..config import Roots, load_settings, memory_to_mb
+from ..config import Roots, load_settings, memory_to_mb, parse_minutes
 from ..errors import LsfError
 from ..models import JobName, parse_job_name
 from ..resources import resource_sections, selection
@@ -29,7 +29,7 @@ _MEMORY_RE = re.compile(r"(\d+(?:\.\d+)?)([A-Za-z]*)")
 
 #: Options that take a value; everything else starting with "-" is rejected.
 _VALUE_OPTIONS = {
-    "-J", "-q", "-n", "-R", "-M", "-W", "-o", "-oo", "-e", "-eo",
+    "-J", "-q", "-n", "-R", "-M", "-W", "-ptl", "-o", "-oo", "-e", "-eo",
     "-P", "-i", "-sp", "-cwd", "-outdir", "-w",
 }
 #: Options that are flags.
@@ -67,6 +67,7 @@ class BsubOptions:
     resource_requirement: str = ""
     stdout_overwrite: bool = False
     stderr_overwrite: bool = False
+    pending_limit_s: int | None = None
 
 
 def parse_job_name_option(text: str) -> JobName:
@@ -120,19 +121,21 @@ def parse_resource_requirement(text: str) -> tuple[float, str | None]:
 
 def parse_runtime_limit(text: str) -> int:
     """Seconds from LSF's ``[hour:]minute`` runtime limit."""
-    parts = text.split(":")
     try:
-        if len(parts) == 1:
-            minutes = int(parts[0])
-        elif len(parts) == 2:
-            minutes = int(parts[0]) * 60 + int(parts[1])
-        else:
-            raise ValueError(text)
+        minutes = parse_minutes(text)
     except ValueError:
         raise LsfError(f"Invalid runtime limit {text}. Job not submitted.") from None
-    if minutes < 0:
-        raise LsfError(f"Invalid runtime limit {text}. Job not submitted.")
     return minutes * 60
+
+
+def parse_pending_limit(text: str) -> int:
+    """Seconds from LSF's ``[hour:]minute`` pending limit; 0 stays zero."""
+    try:
+        return parse_minutes(text) * 60
+    except ValueError:
+        raise LsfError(
+            f"Invalid pending time limit {text}. Job not submitted."
+        ) from None
 
 
 def bsub_directives(script: str) -> list[str]:
@@ -220,6 +223,9 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
         resource_requirement=values.get("-R", ""),
         stdout_overwrite=stdout_overwrite,
         stderr_overwrite=stderr_overwrite,
+        pending_limit_s=(
+            parse_pending_limit(values["-ptl"]) if "-ptl" in values else None
+        ),
     )
 
 
@@ -334,6 +340,7 @@ def _bsub(argv: list[str]) -> int:
         stderr=opts.stderr,
         stdout_overwrite=opts.stdout_overwrite,
         stderr_overwrite=opts.stderr_overwrite,
+        pending_limit_s=opts.pending_limit_s,
         stdin_path=opts.stdin,
         cwd=opts.cwd,
         dependencies=opts.dependencies,

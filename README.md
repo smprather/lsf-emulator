@@ -59,7 +59,7 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 
 | Command | Supported |
 |---------|-----------|
-| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (see resource requirements below), `-M` (memory limit with optional `K/M/G/T/P/E/Z` units), `-W`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`/`-oo`, `-e`/`-eo`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue. `-o`/`-e` append; `-oo`/`-eo` overwrite. Without `-e`/`-eo`, standard error goes to the `-o`/`-oo` file. |
+| `bsub` | `-J` (name, arrays, `%M`), `-q`, `-n`, `-R` (see resource requirements below), `-M` (memory limit with optional `K/M/G/T/P/E/Z` units), `-W`, `-ptl`, `-w` (dependencies: `done(id)`, `ended(id)`, `exit(id,N)`, combined with `&&`, `\|\|`, `!` and parentheses over numeric job and array-element specs), `-o`/`-oo`, `-e`/`-eo`, `-outdir`, `-cwd`, `-P`, `-i`, `-sp`, `-K`, `--`, job script on stdin with `#BSUB` directives; without `-q` the submission goes to the configured default queue. `-o`/`-e` append; `-oo`/`-eo` overwrite. Without `-e`/`-eo`, standard error goes to the `-o`/`-oo` file. |
 | `bjobs` | job IDs (`123`, `123[4]`, `123[1-5]`), `-l`, `-o` (custom fields: `JOBID USER JOB_NAME STAT QUEUE FROM_HOST EXEC_HOST PROJECT SUBMIT_TIME START_TIME END_TIME EXIT_CODE SLOTS MEM_REQ_MB COMMAND PEND_REASON COMBINED_RESREQ`), `-noheader`, `-json`, `-a`, `-u`, `-J`, `-p`, `-r`, `-d`, `-w`, `-V` |
 | `bhist` | job IDs, `-l`, `-a`, `-u`, `-V`; window from `LSB_BHIST_HOURS` (default one week) |
 | `bkill` | job IDs (including `0` for all your jobs), `-J`, `-q`, `-u`, `-p`, `-r`, `-s` |
@@ -80,8 +80,8 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 
 Queues are defined in `lsb.queues` (`Begin Queue` blocks: `QUEUE_NAME`,
 `PRIORITY`, `DESCRIPTION`, `HOSTS`, `USERS`, `QJOB_LIMIT`, `UJOB_LIMIT`,
-`MAX_JOBS`, `PJOB_LIMIT`, `HJOB_LIMIT`; `-`, `()` and `0` limits mean no
-limit). `QJOB_LIMIT` caps slots across a queue. `UJOB_LIMIT` caps each user's
+`MAX_JOBS`, `PJOB_LIMIT`, `HJOB_LIMIT`, `PEND_TIME_LIMIT`; `-`, `()` and `0`
+limits mean no limit). `QJOB_LIMIT` caps slots across a queue. `UJOB_LIMIT` caps each user's
 slots within that queue. A
 queue's `USERS` list (`all`, a user name, or `@group` for the user's primary
 group) decides who may submit to it. `lsb.params` supplies `DEFAULT_QUEUE`
