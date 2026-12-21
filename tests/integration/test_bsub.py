@@ -61,6 +61,22 @@ def test_bsub_stores_the_pending_time_limit(instance):
     cli("lsf_emulator.cli.bkill", "1")
 
 
+def test_bmod_sets_and_clears_a_pending_jobs_limit(instance):
+    root, cli = instance
+    assert cli("lsf_emulator.cli.bsub", "-n", "4", "sleep", "30").returncode == 0
+    assert wait_until(lambda: job_of(root, 1).status == "RUN") is not None
+    assert cli("lsf_emulator.cli.bsub", "sleep", "1").returncode == 0
+    assert wait_until(lambda: job_of(root, 2).status == "PEND") is not None
+
+    assert cli("lsf_emulator.cli.bmod", "-ptl", "2", "2").returncode == 0
+    assert job_of(root, 2).pending_limit_s == 120
+    assert cli("lsf_emulator.cli.bmod", "-ptln", "2").returncode == 0
+    assert job_of(root, 2).pending_limit_s == 0
+
+    assert cli("lsf_emulator.cli.bkill", "1").returncode == 0
+    assert wait_finished(root, 2) is not None
+
+
 def test_bsub_rejects_an_unknown_queue(instance):
     _, cli = instance
     result = cli("lsf_emulator.cli.bsub", "-q", "nosuch", "echo", "hi")

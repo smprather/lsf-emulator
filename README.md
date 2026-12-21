@@ -67,7 +67,7 @@ $LSF_EMULATOR_ROOT/                 default ~/.lsf-emulator
 | `bresume` | job IDs, `-J`, `-q`, `-u`; PSUSP returns to PEND, USUSP continues |
 | `bwait` | job IDs, `-J`, `-u`, `-a`; exits with the first failing job's status |
 | `bpeek` | job IDs, `-J`, `-u`; prints each job's output then error text so far |
-| `bmod` | job IDs with `-J` (rename), `-q`, `-n`, `-R`, `-M`, `-W`, `-w`, `-o`/`-oo`, `-e`/`-eo`, `-i`, `-P`, `-sp`; pending jobs only |
+| `bmod` | job IDs with `-J` (rename), `-q`, `-n`, `-R`, `-M`, `-W`, `-ptl`/`-ptln`, `-w`, `-o`/`-oo`, `-e`/`-eo`, `-i`, `-P`, `-sp`; pending jobs only |
 | `bacct` | job IDs, `-l`, `-a`, `-u`, `-J`, `-V`; finished jobs in the `LSB_BHIST_HOURS` window |
 | `bqueues` | queue names, `-l`, `-w`, `-V` |
 | `bhosts` | host names, `-l`, `-w`, `-V` |

@@ -62,3 +62,15 @@ def test_bmod_last_output_option_wins():
     assert fields["stdout_overwrite"] is False
     assert fields["stderr"] == "d"
     assert fields["stderr_overwrite"] is False
+
+
+def test_bmod_sets_and_clears_the_pending_time_limit():
+    fields = build_fields(parse_bmod(["-ptl", "1:30", "7"]).values, "MB")
+    assert fields["pending_limit_s"] == 5400
+    fields = build_fields(parse_bmod(["-ptln", "7"]).values, "MB")
+    assert fields["pending_limit_s"] == 0
+
+
+def test_bmod_bad_pending_time_limit_fails():
+    with pytest.raises(LsfError, match="Invalid pending time limit"):
+        build_fields(parse_bmod(["-ptl", "soon", "7"]).values, "MB")

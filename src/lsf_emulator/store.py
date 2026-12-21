@@ -469,8 +469,8 @@ class Store:
     MODIFIABLE = frozenset(
         (
             "name", "queue", "slots", "mem_request_mb", "mem_limit_mb",
-            "runtime_limit_s", "stdout_path", "stderr_path", "stdin_path",
-            "stdout_overwrite", "stderr_overwrite",
+            "runtime_limit_s", "pending_limit_s", "stdout_path", "stderr_path",
+            "stdin_path", "stdout_overwrite", "stderr_overwrite",
             "project", "priority", "dependencies", "resource_requirement",
         )
     )

@@ -21,7 +21,7 @@ HELP_VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "bwait": frozenset({"-J", "-u"}),
     "bpeek": frozenset({"-J", "-u"}),
     "bmod": frozenset(
-        {"-J", "-q", "-n", "-R", "-M", "-W", "-w", "-o", "-oo", "-e", "-eo",
+        {"-J", "-q", "-n", "-R", "-M", "-W", "-ptl", "-w", "-o", "-oo", "-e", "-eo",
          "-i", "-P", "-sp"}
     ),
     "bacct": frozenset({"-J", "-u"}),
@@ -181,6 +181,8 @@ modified. All options are optional, but at least one change is required.
   -R "rusage[mem=N]"      New memory request
   -M limit                New hard memory limit
   -W [hour:]minute        New runtime limit (0 clears it)
+  -ptl [hour:]minute      New pending time limit (0 clears it)
+  -ptln                   Clear the pending time limit
   -w expression           New dependency expression (empty clears it)
   -o file                 New standard output file, append
   -oo file                New standard output file, overwrite
