@@ -128,6 +128,11 @@ elsewhere are visible on the real filesystem and owned by the submitting
 user. `TYPE`, `MODEL`, `NCPUS`, `MAXMEM`, `OSREL`, and `RESOURCES` are optional
 selection attributes. `MXJ` controls the number of available job slots.
 
+When a job's `-o`/`-oo`/`-e`/`-eo` destination falls under a hidden path, the
+execution host cannot create it. The emulator leaves the submission-host file
+alone and keeps that stream in the job's spool, so `bpeek` still works;
+`bjobs -l` and `bhist -l` report that the output file could not be created.
+
 Emulated hosts require the Linux `unshare` executable and unprivileged user,
 mount, and UTS namespaces. The daemon checks this configuration at startup.
 

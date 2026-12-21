@@ -78,3 +78,12 @@ def test_destination_through_a_symlink_into_a_hidden_path_is_blocked(hidden_inst
     result = cli(BSUB, "-K", "-oo", str(link / "linked.log"), "echo hi")
     assert result.returncode == 0, result.stderr
     assert not (hidden / "linked.log").exists()
+
+
+def test_hidden_output_is_reported(hidden_instance):
+    root, cli, hidden = hidden_instance
+    target = hidden / "out.log"
+    assert cli(BSUB, "-K", "-oo", str(target), "echo hi").returncode == 0
+    note = f"Output file <{target}> could not be created on execution host <exec01>"
+    assert note in cli(BJOBS, "-l", "1").stdout
+    assert f"OUTPUT: {note}" in cli(BHIST, "-l", "1").stdout

@@ -200,6 +200,8 @@ def _long_entry(job: Job, *, host: str, home: str) -> str:
         f"{_LONG_INDENT}{format_full_time(job.submit_time)}:"
         f" Submitted from host <{host}>, CWD <{job.cwd}>{processors};"
     )
+    if job.output_note:
+        lines.append(f"{_LONG_INDENT}{job.output_note};")
     if job.dependencies:
         lines.append(f"{_LONG_INDENT}Dependency <{job.dependencies}>;")
     if job.resource_requirement:

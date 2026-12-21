@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     stdout_overwrite INTEGER NOT NULL DEFAULT 0,
     stderr_path TEXT,
     stderr_overwrite INTEGER NOT NULL DEFAULT 0,
+    output_note TEXT NOT NULL DEFAULT '',
     output_spool TEXT NOT NULL,
     error_spool TEXT NOT NULL,
     pgid INTEGER,
@@ -106,6 +107,7 @@ _JOB_FIELDS = (
     "stdout_overwrite",
     "stderr_path",
     "stderr_overwrite",
+    "output_note",
     "output_spool",
     "error_spool",
     "pgid",
@@ -169,6 +171,7 @@ def _job_values(job: Job) -> tuple:
         job.stdout_overwrite,
         job.stderr_path,
         job.stderr_overwrite,
+        job.output_note,
         job.output_spool,
         job.error_spool,
         job.pgid,
@@ -218,6 +221,7 @@ class Store:
                 ("resource_requirement", "TEXT NOT NULL DEFAULT ''"),
                 ("stdout_overwrite", "INTEGER NOT NULL DEFAULT 0"),
                 ("stderr_overwrite", "INTEGER NOT NULL DEFAULT 0"),
+                ("output_note", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if column not in columns:
                     self._conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {decl}")
@@ -421,6 +425,14 @@ class Store:
             self._conn.execute(
                 "UPDATE jobs SET cpu_s = ?, maxrss_kb = ? WHERE id = ? AND idx = ?",
                 (cpu_s, maxrss_kb, job_id, index),
+            )
+
+    def set_output_note(self, job_id: int, index: int, note: str) -> None:
+        """Record why a requested output file was not created."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE jobs SET output_note = ? WHERE id = ? AND idx = ?",
+                (note, job_id, index),
             )
 
     def set_reason(self, job_id: int, index: int, reason: str) -> None:

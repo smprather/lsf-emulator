@@ -139,3 +139,12 @@ def test_long_format_for_a_killed_job():
     )
     block = bjobs_long([job], host="h", home="/home/me")
     assert "Killed by TERM_ADMIN." in block
+
+
+def test_long_format_reports_an_uncreatable_output_file():
+    job = make_job(
+        status=DONE,
+        output_note="Output file </x/out> could not be created on execution host <h>",
+    )
+    block = bjobs_long([job], host="h", home="/home/me")
+    assert "Output file </x/out> could not be created on execution host <h>;" in block

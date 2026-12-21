@@ -63,6 +63,7 @@ class Job:
     resource_requirement: str = ""
     stdout_overwrite: bool = False
     stderr_overwrite: bool = False
+    output_note: str = ""
 
     def display_id(self) -> str:
         """The ID LSF shows: ``12`` for a job, ``12[4]`` for an array element."""
