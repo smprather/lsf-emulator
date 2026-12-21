@@ -95,3 +95,18 @@ def test_queue_pending_limit_and_job_zero_override(root_env, start_instance):
     assert job.reason == "pending time limit reached"
     time.sleep(0.3)
     assert read_job(root_env, 2).status == PEND
+
+
+def test_pending_limit_expires_before_the_job_can_start(root_env, start_instance):
+    write_conf(root_env, "LSF_EMULATOR_HOST_SLOTS = 1\nLSB_SCHED_INTERVAL = 0.05\n")
+    seed(root_env, make_job(
+        root_env, submit_time=time.time() - 3600, slots=1, pending_limit_s=60,
+        command="sleep 1",
+    ))
+    start_instance()
+
+    time.sleep(0.5)
+    job = read_job(root_env, 1)
+    assert job.status == EXIT
+    assert job.reason == "pending time limit reached"
+    assert job.start_time is None

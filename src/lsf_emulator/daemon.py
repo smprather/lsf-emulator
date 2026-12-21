@@ -800,8 +800,8 @@ class Daemon:
             with self._lock:
                 now = time.time()
                 try:
-                    self.dispatch_once(now)
                     self.check_pending_limits(now)
+                    self.dispatch_once(now)
                     self.check_runtime_limits(now)
                 except Exception:
                     logging.exception("scheduler tick failed")
