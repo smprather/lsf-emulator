@@ -490,8 +490,8 @@ class Daemon:
                 return None
             fields["queue"] = requested["queue"]
         for key in ("name", "slots", "mem_request_mb", "mem_limit_mb",
-                    "runtime_limit_s", "project", "priority", "resource_requirement",
-                    "stdout_overwrite", "stderr_overwrite"):
+                    "runtime_limit_s", "pending_limit_s", "project", "priority",
+                    "resource_requirement", "stdout_overwrite", "stderr_overwrite"):
             if key in requested:
                 fields[key] = requested[key]
         if "dependencies" in requested:

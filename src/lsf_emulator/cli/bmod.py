@@ -6,11 +6,16 @@ from dataclasses import dataclass
 from ..client import call
 from ..config import Roots, load_settings, memory_to_mb
 from ..errors import LsfError
-from .bsub import parse_memory, parse_resource_requirement, parse_runtime_limit
+from .bsub import (
+    parse_memory,
+    parse_pending_limit,
+    parse_resource_requirement,
+    parse_runtime_limit,
+)
 from .common import parse_job_ids, parse_options, run_main
 
 _VALUE_OPTIONS = {
-    "-J", "-q", "-n", "-R", "-M", "-W", "-o", "-oo", "-e", "-eo",
+    "-J", "-q", "-n", "-R", "-M", "-W", "-ptl", "-o", "-oo", "-e", "-eo",
     "-P", "-i", "-sp", "-w",
 }
 _STREAM_CONFLICTS = (
@@ -47,10 +52,13 @@ def parse_bmod(argv: list[str]) -> BmodOptions:
     Memory values stay in their submitted unit here; :func:`build_fields`
     converts them with the configured unit, as bsub does.
     """
-    values, _flags, names = parse_options(
-        argv, flag_options=set(), value_options=_VALUE_OPTIONS,
+    values, flags, names = parse_options(
+        argv, flag_options={"-ptln"}, value_options=_VALUE_OPTIONS,
         conflicts=_STREAM_CONFLICTS,
     )
+    if "-ptln" in flags:
+        values.pop("-ptl", None)
+        values["-ptl"] = "0"
     if not values:
         raise LsfError("No modification specified.")
     return BmodOptions(ids=parse_job_ids(names), values=values)
@@ -83,6 +91,13 @@ def build_fields(values: dict[str, str], unit: str) -> dict[str, object]:
             fields["runtime_limit_s"] = parse_runtime_limit(values["-W"]) or None
         except LsfError:
             raise LsfError(f"Invalid runtime limit {values['-W']}.") from None
+    if "-ptl" in values:
+        try:
+            fields["pending_limit_s"] = parse_pending_limit(values["-ptl"])
+        except LsfError:
+            raise LsfError(
+                f"Invalid pending time limit {values['-ptl']}."
+            ) from None
     if "-oo" in values:
         fields["stdout"] = values["-oo"]
         fields["stdout_overwrite"] = True
