@@ -1137,14 +1137,24 @@ class _RequestHandler(socketserver.StreamRequestHandler):
 
 
 def _hidden_by_host(host: HostConfig, path: Path) -> bool:
-    """Whether an emulated host's mount namespace hides ``path``."""
+    """Whether an emulated host's mount namespace hides ``path``.
+
+    The lexical path is checked as well as the resolved one: a symlink inside
+    a hidden directory is itself hidden, so it cannot be used to reach a
+    target outside the hidden tree.
+    """
     if not host.hidden_paths:
         return False
+    candidates = [Path(os.path.normpath(path))]
     try:
-        resolved = path.resolve(strict=False)
+        candidates.append(path.resolve(strict=False))
     except OSError:
-        return False
-    return any(resolved.is_relative_to(hidden) for hidden in host.hidden_paths)
+        pass
+    return any(
+        candidate.is_relative_to(hidden)
+        for candidate in candidates
+        for hidden in host.hidden_paths
+    )
 
 
 def _output_note(host: HostConfig, paths: list[Path]) -> str:

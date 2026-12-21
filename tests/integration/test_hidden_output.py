@@ -80,6 +80,18 @@ def test_destination_through_a_symlink_into_a_hidden_path_is_blocked(hidden_inst
     assert not (hidden / "linked.log").exists()
 
 
+def test_symlink_inside_hidden_cannot_reach_outside(hidden_instance):
+    root, cli, hidden = hidden_instance
+    visible = root / "visible"
+    visible.mkdir()
+    target = visible / "out.log"
+    target.write_text("important\n")
+    (hidden / "escape").symlink_to(visible, target_is_directory=True)
+    result = cli(BSUB, "-K", "-oo", str(hidden / "escape" / "out.log"), "echo job-output")
+    assert result.returncode == 0, result.stderr
+    assert target.read_text() == "important\n"
+
+
 def test_hidden_output_is_reported(hidden_instance):
     root, cli, hidden = hidden_instance
     target = hidden / "out.log"
