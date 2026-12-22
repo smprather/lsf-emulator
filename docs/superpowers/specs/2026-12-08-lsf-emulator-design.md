@@ -145,9 +145,10 @@ $LSFEM_ROOT/                 default ~/.lsfem
   log/mbatchd.log
 ```
 
-`LSF_ENVDIR`, when set, points at the conf directory instead of
-`$LSFEM_ROOT/conf` (mirroring real LSF). `LSFEM_ROOT` overrides the root.
-Isolated test instances set both to a temporary directory. If the socket path
+`LSF_ENVDIR`, when set and `LSF_EMULATOR_ROOT` is unset, points at the conf
+directory instead of `$LSFEM_ROOT/conf` (mirroring real LSF).
+`LSF_EMULATOR_ROOT` takes precedence over `LSF_ENVDIR`, so an isolated test
+instance never reads a site's exported config. If the socket path
 would exceed the Unix socket limit (~108 bytes), the socket falls back to
 `/tmp/lsfem-<uid>-<hash>.sock` and the path is recorded in the work dir.
 

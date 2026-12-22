@@ -146,8 +146,8 @@ mount, and UTS namespaces. The daemon checks this configuration at startup.
 
 | Variable | Meaning |
 |----------|---------|
-| `LSF_EMULATOR_ROOT` | Instance root (default `~/.lsf-emulator`) |
-| `LSF_ENVDIR` | Configuration directory (default `$LSF_EMULATOR_ROOT/conf`) |
+| `LSF_EMULATOR_ROOT` | Instance root (default `~/.lsf-emulator`); when set, its `conf/` is always used |
+| `LSF_ENVDIR` | Configuration directory when `LSF_EMULATOR_ROOT` is unset (default `~/.lsf-emulator/conf`) |
 | `LSB_BHIST_HOURS` | How far back `bhist` and `bacct` look (default 168) |
 
 `lsf.conf` settings: `LSF_CLUSTER_NAME`, `LSF_UNIT_FOR_LIMITS` (KB/MB/GB),

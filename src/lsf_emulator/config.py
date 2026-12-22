@@ -33,8 +33,9 @@ class Roots:
     @classmethod
     def discover(cls, env: Mapping[str, str] | None = None) -> "Roots":
         env = os.environ if env is None else env
-        root = Path(env.get("LSF_EMULATOR_ROOT") or Path.home() / ".lsf-emulator").expanduser()
-        conf_value = env.get("LSF_ENVDIR")
+        root_value = env.get("LSF_EMULATOR_ROOT")
+        root = Path(root_value or Path.home() / ".lsf-emulator").expanduser()
+        conf_value = None if root_value else env.get("LSF_ENVDIR")
         conf = Path(conf_value).expanduser() if conf_value else root / "conf"
         return cls(root=root, conf=conf, work=root / "work", log=root / "log")
 

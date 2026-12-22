@@ -29,18 +29,26 @@ def test_discover_defaults():
     assert roots.log == roots.root / "log"
 
 
-def test_discover_uses_environment_overrides():
+def test_discover_prefers_emulator_root_over_lsf_envdir():
     roots = Roots.discover({"LSF_EMULATOR_ROOT": "/x", "LSF_ENVDIR": "/y"})
     assert roots.root == Path("/x")
-    assert roots.conf == Path("/y")
+    assert roots.conf == Path("/x/conf")
     assert roots.work == Path("/x/work")
     assert roots.log == Path("/x/log")
 
 
+def test_discover_uses_lsf_envdir_when_emulator_root_is_unset():
+    roots = Roots.discover({"LSF_ENVDIR": "/y"})
+    assert roots.root == Path.home() / ".lsf-emulator"
+    assert roots.conf == Path("/y")
+
+
 def test_discover_expands_user_in_environment_paths(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    roots = Roots.discover({"LSF_EMULATOR_ROOT": "~/root", "LSF_ENVDIR": "~/conf"})
+    roots = Roots.discover({"LSF_EMULATOR_ROOT": "~/root"})
     assert roots.root == tmp_path / "root"
+    assert roots.conf == tmp_path / "root" / "conf"
+    roots = Roots.discover({"LSF_ENVDIR": "~/conf"})
     assert roots.conf == tmp_path / "conf"
 
 
