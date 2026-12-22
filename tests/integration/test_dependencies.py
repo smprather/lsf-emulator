@@ -44,7 +44,9 @@ def test_done_dependency_holds_then_releases(instance):
 
 def test_exit_dependency_matches_the_exit_code(instance):
     root, cli = instance
-    assert cli("lsf_emulator.cli.bsub", "sh -c 'exit 7'").returncode == 0
+    assert cli(
+        "lsf_emulator.cli.bsub", "sh", "-c", "exit 7"
+    ).returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == "EXIT") is not None
 
     marker = root / "ran"
@@ -56,7 +58,9 @@ def test_exit_dependency_matches_the_exit_code(instance):
 
 def test_unsatisfied_dependency_stays_pending(instance):
     root, cli = instance
-    assert cli("lsf_emulator.cli.bsub", "sh -c 'exit 7'").returncode == 0
+    assert cli(
+        "lsf_emulator.cli.bsub", "sh", "-c", "exit 7"
+    ).returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == "EXIT") is not None
 
     assert cli("lsf_emulator.cli.bsub", "-w", "done(1)", "true").returncode == 0
@@ -85,7 +89,8 @@ def test_cwd_runs_the_job_in_the_given_directory(instance):
     sub = root / "sub"
     sub.mkdir()
     assert cli(
-        "lsf_emulator.cli.bsub", "-cwd", str(sub), "pwd > where.txt"
+        "lsf_emulator.cli.bsub", "-cwd", str(sub),
+        "sh", "-c", "pwd > where.txt",
     ).returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == DONE) is not None
     assert (sub / "where.txt").read_text().strip() == str(sub)

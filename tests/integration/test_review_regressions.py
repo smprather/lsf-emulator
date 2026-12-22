@@ -26,8 +26,10 @@ def test_output_appends_and_peek_shows_only_this_job(root_env, run_cli, start_in
     stdout, stderr = root_env / "out", root_env / "err"
     stdout.write_text("old stdout\n")
     stderr.write_text("old stderr\n")
-    result = run_cli(BSUB, "-K", "-o", str(stdout), "-e", str(stderr),
-                     "echo new stdout; echo new stderr >&2")
+    result = run_cli(
+        BSUB, "-K", "-o", str(stdout), "-e", str(stderr),
+        "sh", "-c", "echo new stdout; echo new stderr >&2",
+    )
     assert result.returncode == 0, result.stderr
     assert stdout.read_text() == "old stdout\nnew stdout\n"
     assert stderr.read_text() == "old stderr\nnew stderr\n"
@@ -144,6 +146,7 @@ def test_emulated_host_identity_and_filesystem(root_env, run_cli, start_instance
     assert run_cli(BPEEK, "1").stdout == "exec01\n"
     result = run_cli(
         BSUB, "-K", "-R", "select[isolated]",
+        "sh", "-c",
         f'hostname; printf "%s\\n" "$LSB_EXEC_HOST" "$LSB_HOSTS" "$LSB_SUBMIT_HOST"; '
         f'test ! -e {hidden / "file"} && touch {visible}',
     )
@@ -153,10 +156,14 @@ def test_emulated_host_identity_and_filesystem(root_env, run_cli, start_instance
     ]
     assert visible.stat().st_uid == os.getuid()
     assert (hidden / "file").read_text() == "submit host only\n"
-    result = run_cli(BSUB, "-K", "-R", "select[isolated]", f"ls {hidden / 'file'}")
+    result = run_cli(
+        BSUB, "-K", "-R", "select[isolated]", "ls", str(hidden / "file")
+    )
     assert result.returncode != 0
     assert "No such file or directory" in run_cli(BPEEK, "3").stdout
-    assert run_cli(BSUB, "-K", "-R", "select[visible]", f"cat {hidden / 'file'}").returncode == 0
+    assert run_cli(
+        BSUB, "-K", "-R", "select[visible]", "cat", str(hidden / "file")
+    ).returncode == 0
     assert run_cli(BPEEK, "4").stdout == "submit host only\n"
     shown = run_cli(BJOBS, "-o", "exec_host", "1", "4")
     assert "exec01" in shown.stdout and "exec02" in shown.stdout

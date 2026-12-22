@@ -57,10 +57,10 @@ def test_oo_overwrites_on_each_submission(output_instance):
     root, cli = output_instance
     out = root / "out.log"
     out.write_text("old\n")
-    first = cli(BSUB, "-K", "-oo", str(out), "sh -c 'echo first'")
+    first = cli(BSUB, "-K", "-oo", str(out), "sh", "-c", "echo first")
     assert first.returncode == 0, first.stderr
     assert out.read_text() == "first\n"
-    second = cli(BSUB, "-K", "-oo", str(out), "sh -c 'echo second'")
+    second = cli(BSUB, "-K", "-oo", str(out), "sh", "-c", "echo second")
     assert second.returncode == 0, second.stderr
     assert out.read_text() == "second\n"
 
@@ -69,7 +69,7 @@ def test_o_without_e_appends_both_streams(output_instance):
     root, cli = output_instance
     out = root / "out.log"
     out.write_text("old\n")
-    result = cli(BSUB, "-K", "-o", str(out), "sh -c 'echo out; echo err >&2'")
+    result = cli(BSUB, "-K", "-o", str(out), "sh", "-c", "echo out; echo err >&2")
     assert result.returncode == 0, result.stderr
     lines = out.read_text().splitlines()
     assert lines[0] == "old"
@@ -80,7 +80,7 @@ def test_oo_without_e_overwrites_with_both_streams(output_instance):
     root, cli = output_instance
     out = root / "out.log"
     out.write_text("old\n")
-    result = cli(BSUB, "-K", "-oo", str(out), "sh -c 'echo out; echo err >&2'")
+    result = cli(BSUB, "-K", "-oo", str(out), "sh", "-c", "echo out; echo err >&2")
     assert result.returncode == 0, result.stderr
     assert sorted(out.read_text().splitlines()) == ["err", "out"]
     peek = cli(BPEEK, "1")
@@ -95,7 +95,7 @@ def test_oo_and_eo_overwrite_separate_files(output_instance):
     err.write_text("olderr\n")
     result = cli(
         BSUB, "-K", "-oo", str(out), "-eo", str(err),
-        "sh -c 'echo out; echo err >&2'",
+        "sh", "-c", "echo out; echo err >&2",
     )
     assert result.returncode == 0, result.stderr
     assert out.read_text() == "out\n"
@@ -108,7 +108,7 @@ def test_same_overwrite_target_for_both_streams_keeps_both(output_instance):
     target.write_text("old\n")
     result = cli(
         BSUB, "-K", "-oo", str(target), "-eo", str(target),
-        "sh -c 'echo out; echo err >&2'",
+        "sh", "-c", "echo out; echo err >&2",
     )
     assert result.returncode == 0, result.stderr
     assert sorted(target.read_text().splitlines()) == ["err", "out"]
@@ -120,7 +120,7 @@ def test_same_append_target_for_both_streams_preserves_old(output_instance):
     target.write_text("old\n")
     result = cli(
         BSUB, "-K", "-o", str(target), "-e", str(target),
-        "sh -c 'echo out; echo err >&2'",
+        "sh", "-c", "echo out; echo err >&2",
     )
     assert result.returncode == 0, result.stderr
     lines = target.read_text().splitlines()
@@ -133,7 +133,8 @@ def test_o_without_e_sets_both_output_file_environment_variables(output_instance
     out = root / "out.log"
     result = cli(
         BSUB, "-K", "-oo", str(out),
-        "sh -c 'printf \"%s\\n%s\\n\" \"$LSB_OUTPUTFILE\" \"$LSB_ERRORFILE\"'",
+        "sh", "-c",
+        'printf "%s\\n%s\\n" "$LSB_OUTPUTFILE" "$LSB_ERRORFILE"',
     )
     assert result.returncode == 0, result.stderr
     assert out.read_text().splitlines() == [str(out), str(out)]
@@ -181,7 +182,7 @@ def test_oo_expands_job_patterns(output_instance):
     root, cli = output_instance
     result = cli(
         BSUB, "-K", "-oo", str(root / "%J.out"),
-        "sh -c 'echo out; echo err >&2'",
+        "sh", "-c", "echo out; echo err >&2",
     )
     assert result.returncode == 0, result.stderr
     assert sorted((root / "1.out").read_text().splitlines()) == ["err", "out"]
@@ -206,7 +207,7 @@ def test_bmod_oo_and_eo_apply_to_a_pending_job(output_instance):
     assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
     submitted = cli(
         BSUB, "-o", str(out), "-e", str(err),
-        "sh -c 'echo out; echo err >&2'",
+        "sh", "-c", "echo out; echo err >&2",
     )
     assert submitted.returncode == 0, submitted.stderr
     assert wait_until(lambda: read_job(root, 2).status == "PEND") is not None

@@ -62,7 +62,10 @@ def test_killing_a_running_job_terminates_it(instance):
 def test_killing_reaches_grandchildren(instance):
     root, cli = instance
     pid_file = root / "grandchild.pid"
-    assert cli("lsf_emulator.cli.bsub", f"sleep 30 & echo $! > {pid_file}; wait").returncode == 0
+    assert cli(
+        "lsf_emulator.cli.bsub", "sh", "-c",
+        f"sleep 30 & echo $! > {pid_file}; wait",
+    ).returncode == 0
     assert wait_until(pid_file.exists)
     grandchild = int(pid_file.read_text())
     assert cli("lsf_emulator.cli.bkill", "1").returncode == 0
@@ -128,7 +131,9 @@ def test_bare_bkill_does_not_kill_everything(instance):
 
 def test_bkill_escalates_to_kill_when_term_is_ignored(instance):
     root, cli = instance
-    assert cli("lsf_emulator.cli.bsub", "trap '' TERM; sleep 30").returncode == 0
+    assert cli(
+        "lsf_emulator.cli.bsub", stdin="#!/bin/sh\ntrap '' TERM\nsleep 30\n"
+    ).returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == RUN) is not None
 
     started = time.monotonic()

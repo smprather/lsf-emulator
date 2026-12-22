@@ -27,6 +27,16 @@ def test_defaults_with_a_plain_command():
     assert opts.job_name == JobName("", None, 0)
 
 
+def test_command_preserves_argument_boundaries_with_shell_quoting():
+    opts = parse_bsub(
+        ["/bin/sh", "-c", 'exec env -i PATH="$PATH" /bin/sh -c "echo ran"'],
+        None,
+    )
+    assert opts.command == (
+        "/bin/sh -c 'exec env -i PATH=\"$PATH\" /bin/sh -c \"echo ran\"'"
+    )
+
+
 def test_every_option_is_captured():
     opts = parse_bsub(
         ["-q", "long", "-n", "8", "-M", "1024", "-W", "1:30", "-P", "p",

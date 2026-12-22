@@ -50,7 +50,10 @@ def test_hidden_overwrite_target_is_not_created_or_truncated(hidden_instance):
     root, cli, hidden = hidden_instance
     target = hidden / "out.log"
     target.write_text("submit host only\n")
-    result = cli(BSUB, "-K", "-oo", str(target), "sh -c 'echo out; echo err >&2'")
+    result = cli(
+        BSUB, "-K", "-oo", str(target),
+        "sh", "-c", "echo out; echo err >&2",
+    )
     assert result.returncode == 0, result.stderr
     assert target.read_text() == "submit host only\n"
     assert read_job(root, 1).status == DONE
@@ -64,7 +67,7 @@ def test_hidden_stderr_leaves_visible_stdout(hidden_instance):
     visible_out = root / "out.log"
     result = cli(
         BSUB, "-K", "-o", str(visible_out), "-eo", str(hidden_err),
-        "sh -c 'echo out; echo err >&2'",
+        "sh", "-c", "echo out; echo err >&2",
     )
     assert result.returncode == 0, result.stderr
     assert visible_out.read_text() == "out\n"
@@ -75,7 +78,9 @@ def test_destination_through_a_symlink_into_a_hidden_path_is_blocked(hidden_inst
     root, cli, hidden = hidden_instance
     link = root / "hidden-link"
     link.symlink_to(hidden, target_is_directory=True)
-    result = cli(BSUB, "-K", "-oo", str(link / "linked.log"), "echo hi")
+    result = cli(
+        BSUB, "-K", "-oo", str(link / "linked.log"), "echo", "hi"
+    )
     assert result.returncode == 0, result.stderr
     assert not (hidden / "linked.log").exists()
 
@@ -85,7 +90,8 @@ def test_hidden_output_keeps_requested_paths_in_the_environment(hidden_instance)
     out, err = hidden / "out.log", hidden / "err.log"
     result = cli(
         BSUB, "-K", "-oo", str(out), "-eo", str(err),
-        'sh -c \'printf "%s\\n%s\\n" "$LSB_OUTPUTFILE" "$LSB_ERRORFILE"\'',
+        "sh", "-c",
+        'printf "%s\\n%s\\n" "$LSB_OUTPUTFILE" "$LSB_ERRORFILE"',
     )
     assert result.returncode == 0, result.stderr
     assert cli(BPEEK, "1").stdout.splitlines() == [str(out), str(err)]
@@ -98,7 +104,9 @@ def test_symlink_inside_hidden_cannot_reach_outside(hidden_instance):
     target = visible / "out.log"
     target.write_text("important\n")
     (hidden / "escape").symlink_to(visible, target_is_directory=True)
-    result = cli(BSUB, "-K", "-oo", str(hidden / "escape" / "out.log"), "echo job-output")
+    result = cli(
+        BSUB, "-K", "-oo", str(hidden / "escape" / "out.log"), "echo", "job-output"
+    )
     assert result.returncode == 0, result.stderr
     assert target.read_text() == "important\n"
 
@@ -106,7 +114,7 @@ def test_symlink_inside_hidden_cannot_reach_outside(hidden_instance):
 def test_hidden_output_is_reported(hidden_instance):
     root, cli, hidden = hidden_instance
     target = hidden / "out.log"
-    assert cli(BSUB, "-K", "-oo", str(target), "echo hi").returncode == 0
+    assert cli(BSUB, "-K", "-oo", str(target), "echo", "hi").returncode == 0
     note = f"Output file <{target}> could not be created on execution host <exec01>"
     assert note in cli(BJOBS, "-l", "1").stdout
     assert f"OUTPUT: {note}" in cli(BHIST, "-l", "1").stdout

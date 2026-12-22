@@ -42,7 +42,9 @@ def test_bacct_shows_finished_jobs(instance):
 
 def test_bacct_long_shows_exit_and_usage(instance):
     root, cli = instance
-    assert cli("lsf_emulator.cli.bsub", "sh -c 'exit 4'").returncode == 0
+    assert cli(
+        "lsf_emulator.cli.bsub", "sh", "-c", "exit 4"
+    ).returncode == 0
     assert wait_until(lambda: read_job(root, 1).status == "EXIT") is not None
 
     result = cli("lsf_emulator.cli.bacct", "-l", "1")

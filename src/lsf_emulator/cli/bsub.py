@@ -172,7 +172,7 @@ def parse_bsub(argv: list[str], stdin_text: str | None) -> BsubOptions:
         directive_values, directive_flags, _ = _parse_tokens(bsub_directives(script))
         values = _merge_values(directive_values, values)
         flags = flags | directive_flags
-    command = " ".join(command_tokens) if command_tokens else None
+    command = shlex.join(command_tokens) if command_tokens else None
     mem_request, mem_request_unit = (
         parse_resource_requirement(values["-R"]) if "-R" in values else (0, None)
     )

@@ -89,7 +89,7 @@ def test_bare_bstop_and_bresume_need_a_selector(instance):
 
 def test_bwait_returns_the_job_exit_code(instance):
     _, cli = instance
-    assert cli("lsf_emulator.cli.bsub", "sh -c 'exit 3'").returncode == 0
+    assert cli("lsf_emulator.cli.bsub", "sh", "-c", "exit 3").returncode == 0
     result = cli("lsf_emulator.cli.bwait", "1")
     assert result.returncode == 3
 

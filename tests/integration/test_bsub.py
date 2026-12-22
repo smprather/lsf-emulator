@@ -53,6 +53,21 @@ def test_bsub_submits_and_reports_the_job_id(instance):
     assert wait_finished(root, 1) is not None
 
 
+def test_bsub_keeps_a_dash_c_script_as_one_argument(instance):
+    root, cli = instance
+    result = cli(
+        "lsf_emulator.cli.bsub", "-J", "inl",
+        "/bin/sh", "-c", 'exec env -i PATH="$PATH" /bin/sh -c "echo ran"',
+    )
+    assert result.returncode == 0, result.stderr
+    job = wait_finished(root, 1)
+    assert job.status == DONE
+    assert job.command == (
+        "/bin/sh -c 'exec env -i PATH=\"$PATH\" /bin/sh -c \"echo ran\"'"
+    )
+    assert (root / "work" / "jobs" / "1.0" / "stdout").read_text() == "ran\n"
+
+
 def test_bsub_stores_the_pending_time_limit(instance):
     root, cli = instance
     result = cli("lsf_emulator.cli.bsub", "-ptl", "1:30", "sleep", "30")
@@ -146,7 +161,9 @@ def test_bsub_rejects_an_unreachable_output_directory(instance, monkeypatch):
 
 def test_bsub_memory_limit_is_applied(instance):
     root, cli = instance
-    result = cli("lsf_emulator.cli.bsub", "-M", "64", "sh -c 'ulimit -v'")
+    result = cli(
+        "lsf_emulator.cli.bsub", "-M", "64", "sh", "-c", "ulimit -v"
+    )
     assert result.returncode == 0, result.stderr
     job = wait_finished(root, 1)
     assert job.status == DONE
@@ -166,7 +183,7 @@ def test_bsub_memory_suffixes_convert_to_mb(instance):
 
 def test_bsub_k_waits_and_returns_the_job_exit_code(instance):
     _, cli = instance
-    result = cli("lsf_emulator.cli.bsub", "-K", "sh -c 'exit 7'")
+    result = cli("lsf_emulator.cli.bsub", "-K", "sh", "-c", "exit 7")
     assert result.returncode == 7
     assert "Job is finished" in result.stderr
 
@@ -184,7 +201,10 @@ def test_stdout_direct_n_buffers_output_until_the_job_finishes(instance, monkeyp
     conf.write_text(conf.read_text() + "LSB_STDOUT_DIRECT = N\n")
     assert cli("lsf_emulator.admin", "daemon", "restart").returncode == 0
     monkeypatch.chdir(root)
-    result = cli("lsf_emulator.cli.bsub", "-o", "logs/x.out", "sh -c 'echo hi; sleep 2'")
+    result = cli(
+        "lsf_emulator.cli.bsub", "-o", "logs/x.out",
+        "sh", "-c", "echo hi; sleep 2",
+    )
     assert result.returncode == 0, result.stderr
 
     final = root / "logs" / "x.out"
@@ -250,8 +270,14 @@ def test_sp_orders_dispatch_of_pending_jobs(one_slot):
     root, cli = one_slot
     order = root / "order.txt"
     assert cli("lsf_emulator.cli.bsub", "sleep", "30").returncode == 0
-    assert cli("lsf_emulator.cli.bsub", "-sp", "0", f"echo low >> {order}").returncode == 0
-    assert cli("lsf_emulator.cli.bsub", "-sp", "10", f"echo high >> {order}").returncode == 0
+    assert cli(
+        "lsf_emulator.cli.bsub", "-sp", "0",
+        "sh", "-c", f"echo low >> {order}",
+    ).returncode == 0
+    assert cli(
+        "lsf_emulator.cli.bsub", "-sp", "10",
+        "sh", "-c", f"echo high >> {order}",
+    ).returncode == 0
     assert wait_until(lambda: job_of(root, 3).status == PEND) is not None
 
     assert cli("lsf_emulator.cli.bkill", "1").returncode == 0
@@ -276,7 +302,10 @@ def test_stdin_file_is_the_jobs_input(instance):
     source = root / "in.txt"
     source.write_text("from the input file\n")
     target = root / "out.txt"
-    result = cli("lsf_emulator.cli.bsub", "-i", str(source), f"cat > {target}")
+    result = cli(
+        "lsf_emulator.cli.bsub", "-i", str(source),
+        "sh", "-c", f"cat > {target}",
+    )
     assert result.returncode == 0, result.stderr
     assert wait_finished(root, 1) is not None
     assert target.read_text() == "from the input file\n"
