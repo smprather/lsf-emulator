@@ -121,7 +121,7 @@ def test_lsid_and_bparams_describe_the_cluster(instance):
     sid = cli("lsf_emulator.cli.lsid")
     assert sid.returncode == 0, sid.stderr
     lines = sid.stdout.splitlines()
-    assert lines[0] == "LSF emulator 0.4.0"
+    assert lines[0] == "LSF emulator 0.4.1"
     assert lines[1] == "My cluster name is lsf-emulator"
     assert lines[2] == f"My master name is {socket.gethostname()}"
     params = cli("lsf_emulator.cli.bparams")
@@ -139,7 +139,7 @@ def test_every_cluster_command_answers_version(instance):
     for command in CLUSTER_COMMANDS:
         result = cli(f"lsf_emulator.cli.{command}", "-V")
         assert result.returncode == 0, (command, result.stderr)
-        assert result.stdout == f"{command} 0.4.0 (LSF emulator)\n", command
+        assert result.stdout == f"{command} 0.4.1 (LSF emulator)\n", command
 
 
 def test_an_unsupported_option_fails_loudly(instance):
